@@ -39,16 +39,26 @@ if getattr(sys, "frozen", False):
         os.environ.setdefault("RARECASH_WIREPROXY", str(RES_DIR / "vpn_bin" / "wireproxy.exe"))
 else:
     APP_DIR = RES_DIR = Path(__file__).parent.resolve()
+# test runs (--selftest / --e2e) must never leave data files next to the exe: the build packs that folder
+if any(a in sys.argv for a in ("--selftest", "--e2e")):
+    import tempfile
+    APP_DIR = Path(tempfile.mkdtemp(prefix="rarecash_test_"))
 os.chdir(APP_DIR)
-(APP_DIR / "music").mkdir(exist_ok=True)
-if not (APP_DIR / "music" / "README.txt").exists():
-    (APP_DIR / "music" / "README.txt").write_text(
-        "Is folder mein royalty-free / copyright-free .mp3 gaane daalo.\n"
-        "Rare Cash har clip ke peeche ek random gaana halki awaaz mein lagayega.\n"
-        "Folder khali = koi music nahi. Copyright wale gaane mat daalna, video block ho sakti hai.\n", encoding="utf-8")
-for example, target in (("bot.example.yaml", "bot.example.yaml"), (".env.example", ".env")):
-    if not (APP_DIR / target).exists() and (RES_DIR / example).exists():
-        shutil.copyfile(RES_DIR / example, APP_DIR / target)
+
+
+def bootstrap_app_dir() -> None:
+    """First-run files for a real start (not for tests)."""
+    (APP_DIR / "music").mkdir(exist_ok=True)
+    if not (APP_DIR / "music" / "README.txt").exists():
+        (APP_DIR / "music" / "README.txt").write_text(
+            "Is folder mein royalty-free / copyright-free .mp3 gaane daalo.\n"
+            "Rare Cash har clip ke peeche ek random gaana halki awaaz mein lagayega.\n"
+            "Folder khali = koi music nahi. Copyright wale gaane mat daalna, video block ho sakti hai.\n",
+            encoding="utf-8")
+    for example, target in (("bot.example.yaml", "bot.example.yaml"), (".env.example", ".env")):
+        if not (APP_DIR / target).exists() and (RES_DIR / example).exists():
+            shutil.copyfile(RES_DIR / example, APP_DIR / target)
+
 
 from dotenv import load_dotenv, set_key
 from fastapi import FastAPI, File, HTTPException, UploadFile
@@ -1366,6 +1376,8 @@ def main() -> None:
     if args.e2e:
         from clipper import e2e
         sys.exit(e2e.run(open_app_window))
+    bootstrap_app_dir()
+    load_dotenv(ENV_FILE)
     global SERVER_HOST, SERVER_PORT
     c = cfg()
     SERVER_PORT = args.port or c.remote.port

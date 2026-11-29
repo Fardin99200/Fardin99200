@@ -28,7 +28,8 @@ Name: "desktopicon"; Description: "Desktop pe Rare Cash ka shortcut banao"; Grou
 
 [Files]
 ; updating keeps your data (bot.db, bot.yaml, .env, tokens, vpn, output, music) because those are not part of the installer
-Source: "..\dist\RareCash\*"; DestDir: "{app}"; Flags: recursesubdirs createallsubdirs ignoreversion
+Source: "..\dist\RareCash\*"; DestDir: "{app}"; Flags: recursesubdirs createallsubdirs ignoreversion; \
+  Excludes: "\bot.db,\bot.db-*,\.env,\bot.yaml,\bot.yaml.bak,\bot.example.yaml,\logs,\music,\output,\downloads,\uploads,\tokens,\vpn,\browser_profile*,\app_window,\client_secret*.json"
 
 [Icons]
 Name: "{group}\Rare Cash"; Filename: "{app}\RareCash.exe"; WorkingDir: "{app}"
@@ -42,6 +43,16 @@ Filename: "{app}\RareCash.exe"; Description: "Rare Cash abhi kholo"; WorkingDir:
 Filename: "{app}\RareCash.exe"; WorkingDir: "{app}"; Flags: nowait; Check: LaunchAfterUpdate
 
 [Code]
+function PrepareToInstall(var NeedsRestart: Boolean): String;
+var
+  Code: Integer;
+begin
+  { a running Rare Cash (tray) keeps its files open: stop it before copying }
+  Exec(ExpandConstant('{sys}\taskkill.exe'), '/F /IM RareCash.exe', '', SW_HIDE, ewWaitUntilTerminated, Code);
+  Sleep(1500);
+  Result := '';
+end;
+
 function LaunchAfterUpdate: Boolean;
 begin
   Result := WizardSilent and (ExpandConstant('{param:LAUNCH|0}') = '1');

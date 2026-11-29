@@ -66,6 +66,13 @@ jobs:
       - name: Self-test the exe
         run: dist\RareCash\RareCash.exe --selftest
 
+      - name: Make sure no user data is packed
+        shell: pwsh
+        run: |
+          $bad = Get-ChildItem dist\RareCash -Force | Where-Object { $_.Name -match '^(bot\.db.*|\.env|bot\.yaml|logs|music|output|tokens|vpn|browser_profile.*|app_window)$' }
+          if ($bad) { $bad | ForEach-Object { $_.FullName }; throw "user-data files found in dist\RareCash" }
+          "clean"
+
       - name: Build installer (RareCash-Setup.exe)
         shell: pwsh
         run: |
@@ -94,6 +101,28 @@ jobs:
           $exe = "$env:LOCALAPPDATA\RareCash\RareCash.exe"
           & $exe --e2e
           if ($LASTEXITCODE -ne 0) { throw "end-to-end test failed: not publishing this build" }
+
+      - name: Upgrade test (installer over a running Rare Cash with user data)
+        shell: pwsh
+        timeout-minutes: 8
+        run: |
+          $ErrorActionPreference = "Stop"
+          $app = "$env:LOCALAPPDATA\RareCash"
+          Set-Content "$app\.env" "ANTHROPIC_API_KEY=keep-me"
+          Set-Content "$app\bot.yaml" "loop_minutes: 7"
+          New-Item -ItemType Directory -Force "$app\tokens" | Out-Null
+          Set-Content "$app\tokens\youtube_test.json" "{}"
+          $p = Start-Process "$app\RareCash.exe" -ArgumentList "--no-browser","--port","8123" -PassThru
+          Start-Sleep 15
+          if (-not (Test-Path "$app\bot.db")) { throw "app did not create bot.db" }
+          $p2 = Start-Process dist_installer\RareCash-Setup.exe -ArgumentList "/VERYSILENT","/SUPPRESSMSGBOXES","/NORESTART" -PassThru -Wait
+          if ($p2.ExitCode -ne 0) { throw "installer failed over a running app (exit $($p2.ExitCode))" }
+          if ((Get-Content "$app\.env" -Raw) -notmatch "keep-me") { throw ".env was overwritten" }
+          if ((Get-Content "$app\bot.yaml" -Raw) -notmatch "loop_minutes: 7") { throw "bot.yaml was overwritten" }
+          if (-not (Test-Path "$app\tokens\youtube_test.json")) { throw "tokens were removed" }
+          if (-not (Test-Path "$app\bot.db")) { throw "bot.db was removed" }
+          Get-Process RareCash -ErrorAction SilentlyContinue | Stop-Process -Force
+          "upgrade keeps .env, bot.yaml, tokens and bot.db"
 
       - uses: actions/upload-artifact@v4
         with:
