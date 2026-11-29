@@ -94,10 +94,12 @@ def profile_path(base: str) -> str:
 
 
 class Browser:
-    def __init__(self, profile_dir: str, allowed_domains: list[str], headless: bool = False):
+    def __init__(self, profile_dir: str, allowed_domains: list[str], headless: bool = False,
+                 allow_extensions: bool = False):
         self.profile_dir = profile_path(profile_dir)
         self.allowed = [d.lower() for d in allowed_domains]
         self.headless = headless
+        self.allow_extensions = allow_extensions
 
     def __enter__(self) -> "Browser":
         from playwright.sync_api import sync_playwright
@@ -108,6 +110,8 @@ class Browser:
             self.profile_dir, headless=self.headless, viewport={"width": 1366, "height": 900},
             executable_path=(system_browser() or (None, None))[1],  # installed Edge/Chrome if present
             proxy={"server": proxy, "bypass": "localhost,127.0.0.1"} if proxy else None,
+            # keep extensions installed in this profile (VPN extension etc.) when the user asked for it
+            ignore_default_args=["--disable-extensions"] if self.allow_extensions else None,
         )
         try:
             self.ctx = launch()

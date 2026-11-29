@@ -58,7 +58,9 @@ def status(st: State, text: str) -> None:
 
 
 def browser(cfg: BotConfig) -> Browser:
-    return Browser(cfg.vyro.profile_dir, cfg.vyro.allowed_domains, cfg.vyro.headless)
+    # a VPN extension only works in a visible window, so extensions imply headless off
+    return Browser(cfg.vyro.profile_dir, cfg.vyro.allowed_domains,
+                   cfg.vyro.headless and not cfg.vyro.allow_extensions, cfg.vyro.allow_extensions)
 
 
 def page_platforms(page: Page) -> list[str]:
@@ -378,7 +380,8 @@ def verify_login(cfg: BotConfig, st: State | None = None) -> bool:
     """Open Vyro in the background and check we are not bounced to a sign-in page."""
     st = st or State("bot.db")
     try:
-        with Browser(cfg.vyro.profile_dir, cfg.vyro.allowed_domains, headless=True) as b:
+        with Browser(cfg.vyro.profile_dir, cfg.vyro.allowed_domains, headless=not cfg.vyro.allow_extensions,
+                     allow_extensions=cfg.vyro.allow_extensions) as b:
             b.page.goto(cfg.vyro.start_url, wait_until="domcontentloaded", timeout=45000)
             b._settle()
             time.sleep(3)  # single-page apps redirect to /login after loading
@@ -463,7 +466,8 @@ def login(cfg: BotConfig, st: State | None = None, mode: str = "bot", link: str 
     else:
         google_blocked = False
         try:
-            with Browser(cfg.vyro.profile_dir, cfg.vyro.allowed_domains, headless=False) as b:
+            with Browser(cfg.vyro.profile_dir, cfg.vyro.allowed_domains, headless=False,
+                         allow_extensions=cfg.vyro.allow_extensions) as b:
                 b.page.goto(target)
                 # wait for the window to close; if Google refuses this (automated) browser, switch over
                 while b.ctx.pages:

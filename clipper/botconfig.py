@@ -21,6 +21,8 @@ class VyroSettings(Strict):
     max_materials_per_campaign: int = 2
     min_cpm_usd: float = 0
     agent_max_steps: int = 30
+    # let extensions you installed in the bot's browser (e.g. a VPN extension) run during bot work
+    allow_extensions: bool = False
 
 
 class NetworkSettings(Strict):

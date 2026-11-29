@@ -816,6 +816,9 @@ async function renderSettings() {
             <label class="field"><span>Videos / campaign</span><input type="number" min="1" name="max_materials_per_campaign" value="${v.max_materials_per_campaign}"></label>
           </div>
           <label class="check"><input type="checkbox" name="headless" ${v.headless ? "checked" : ""}> Browser window chhupa ke chalao (headless)</label>
+          <label class="check"><input type="checkbox" name="allow_extensions" ${v.allow_extensions ? "checked" : ""}> Bot ke browser mein extensions chalne do (VPN extension ke liye)</label>
+          <div class="hint">VPN extension use karna hai: ye tick karo → Save → "🔑 Vyro Login" se khuli Edge window mein Edge Add-ons se apna VPN extension (jaise VeePN) install karo → usme US connect karo aur "auto-connect" ON karo → window band karo.
+            Dhyan do: extension sirf Vyro wale browser ko VPN se bhejta hai; YouTube/Instagram/TikTok upload phir bhi tumhare asli internet se jaata hai. Poore Rare Cash ke liye built-in VPN (.conf) behtar hai.</div>
         </div>
         <div class="card">
           <h2>Clips</h2>
@@ -952,7 +955,7 @@ async function renderSettings() {
     e.preventDefault();
     const f = e.target, fd = Object.fromEntries(new FormData(f));
     await act(() => api("/api/settings", { method: "POST", body: {
-      vyro: { start_url: fd.start_url, scan_every_hours: +fd.scan_every_hours, min_cpm_usd: +fd.min_cpm_usd, max_new_campaigns_per_scan: +fd.max_new_campaigns_per_scan, max_materials_per_campaign: +fd.max_materials_per_campaign, headless: f.headless.checked },
+      vyro: { start_url: fd.start_url, scan_every_hours: +fd.scan_every_hours, min_cpm_usd: +fd.min_cpm_usd, max_new_campaigns_per_scan: +fd.max_new_campaigns_per_scan, max_materials_per_campaign: +fd.max_materials_per_campaign, headless: f.headless.checked, allow_extensions: f.allow_extensions.checked },
       network: { vpn_required: f.vpn_required.checked, allowed_countries: (fd.allowed_countries || "").split(",") },
       telegram: { enabled: f.tg_enabled.checked, chat_id: (fd.tg_chat || "").trim(), notify_posts: f.tg_posts.checked, notify_errors: f.tg_errors.checked, notify_campaigns: f.tg_campaigns.checked, notify_summary: f.tg_summary.checked },
       telegram_token: fd.tg_token || null,
