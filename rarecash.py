@@ -39,16 +39,26 @@ if getattr(sys, "frozen", False):
         os.environ.setdefault("RARECASH_WIREPROXY", str(RES_DIR / "vpn_bin" / "wireproxy.exe"))
 else:
     APP_DIR = RES_DIR = Path(__file__).parent.resolve()
+# test runs (--selftest / --e2e) must never leave data files next to the exe: the build packs that folder
+if any(a in sys.argv for a in ("--selftest", "--e2e")):
+    import tempfile
+    APP_DIR = Path(tempfile.mkdtemp(prefix="rarecash_test_"))
 os.chdir(APP_DIR)
-(APP_DIR / "music").mkdir(exist_ok=True)
-if not (APP_DIR / "music" / "README.txt").exists():
-    (APP_DIR / "music" / "README.txt").write_text(
-        "Is folder mein royalty-free / copyright-free .mp3 gaane daalo.\n"
-        "Rare Cash har clip ke peeche ek random gaana halki awaaz mein lagayega.\n"
-        "Folder khali = koi music nahi. Copyright wale gaane mat daalna, video block ho sakti hai.\n", encoding="utf-8")
-for example, target in (("bot.example.yaml", "bot.example.yaml"), (".env.example", ".env")):
-    if not (APP_DIR / target).exists() and (RES_DIR / example).exists():
-        shutil.copyfile(RES_DIR / example, APP_DIR / target)
+
+
+def bootstrap_app_dir() -> None:
+    """First-run files for a real start (not for tests)."""
+    (APP_DIR / "music").mkdir(exist_ok=True)
+    if not (APP_DIR / "music" / "README.txt").exists():
+        (APP_DIR / "music" / "README.txt").write_text(
+            "Is folder mein royalty-free / copyright-free .mp3 gaane daalo.\n"
+            "Rare Cash har clip ke peeche ek random gaana halki awaaz mein lagayega.\n"
+            "Folder khali = koi music nahi. Copyright wale gaane mat daalna, video block ho sakti hai.\n",
+            encoding="utf-8")
+    for example, target in (("bot.example.yaml", "bot.example.yaml"), (".env.example", ".env")):
+        if not (APP_DIR / target).exists() and (RES_DIR / example).exists():
+            shutil.copyfile(RES_DIR / example, APP_DIR / target)
+
 
 from dotenv import load_dotenv, set_key
 from fastapi import FastAPI, File, HTTPException, UploadFile
@@ -63,6 +73,12 @@ from clipper.state import State
 
 ROOT = APP_DIR
 ENV_FILE = APP_DIR / ".env"
+try:  # written into the exe by the build: {"build": N, "sha": "..."}
+    APP_VERSION = json.loads((RES_DIR / "version.json").read_text(encoding="utf-8"))
+except Exception:
+    APP_VERSION = {"build": 0, "sha": "dev"}
+RELEASE_API = "https://api.github.com/repos/Fardin99200/Fardin99200/releases/tags/rarecash-latest"
+RELEASE_FILE = "https://github.com/Fardin99200/Fardin99200/releases/download/rarecash-latest/RareCash-Setup.exe"
 WEB = RES_DIR / "web"
 DEFAULT_CPM = 3.0
 SERVER_HOST, SERVER_PORT = "127.0.0.1", 8000  # $ per 1000 views when a campaign's rate is unknown
@@ -261,7 +277,7 @@ def warnings(c: BotConfig, st: State) -> list[dict]:
     w = []
     add = lambda level, text, tab=None: w.append({"level": level, "text": text, "tab": tab})
     if not os.getenv("ANTHROPIC_API_KEY"):
-        add("critical", "Claude API key nahi hai. Settings mein daalo.", "settings")
+        add("info", "Free mode chal raha hai (Claude API key nahi hai). Sab kaam chalega; key daaloge to clips aur smart chunega.", "settings")
     if not shutil.which("ffmpeg"):
         add("critical", "FFmpeg install nahi hai (PowerShell: winget install ffmpeg)", None)
     t = vpn.tunnel.status()
@@ -560,8 +576,10 @@ def bot_run_now():
 @app.post("/api/bot/scan-now")
 def bot_scan_now():
     st = db()
-    st.set("last_scan", "0")
-    st.set("run_now", "1")
+    st.set("scan_now", "1")
+    scan_status = {"at": time.time(), "ok": True, "msg": "Scan shuru ho raha hai...", "count": None, "how": ""}
+    st.set("scan_status", json.dumps(scan_status))
+    start_engine()
     return {"ok": True}
 
 
@@ -696,6 +714,94 @@ def pages_youtube_connect(name: str):
 
 
 # ------------------------------------------------------------------ campaigns & videos
+
+@app.get("/api/marketplace")
+def marketplace():
+    """Everything the last Vyro scan saw, with what Rare Cash did with each campaign."""
+    st = db()
+    snap = json.loads(st.get("vyro_marketplace", "{}") or "{}")
+    known = {r["url"]: r for r in st.db.execute("SELECT rowid, * FROM campaigns")}
+    items = []
+    for c in snap.get("items", []):
+        r = known.get(c.get("url", ""))
+        data = json.loads(r["data"]) if r else {}
+        items.append({**c, "id": r["rowid"] if r else None,
+                      "state": (r["status"] if r else "available"), "page": (r["page"] if r else ""),
+                      "reason": data.get("skip_reason", ""), "cpm": data.get("cpm_usd", c.get("cpm_usd"))})
+    # campaigns added by hand that the scan didn't list
+    seen = {i.get("url") for i in items}
+    for url, r in known.items():
+        if url not in seen and not bot.is_manual(url):
+            data = json.loads(r["data"] or "{}")
+            items.append({"title": r["title"] or url, "url": url, "pay_rate": data.get("pay_rate", ""),
+                          "platforms": data.get("platforms", []), "summary": (data.get("rules") or "")[:200],
+                          "id": r["rowid"], "state": r["status"], "page": r["page"],
+                          "reason": data.get("skip_reason", ""), "cpm": data.get("cpm_usd")})
+    c = cfg()
+    return {"scan": json.loads(st.get("scan_status", "{}") or "{}"), "api_key_set": bool(os.getenv("ANTHROPIC_API_KEY")),
+            "at": snap.get("at"), "next_scan": (float(st.get("last_scan", "0")) + c.vyro.scan_every_hours * 3600)
+            if st.get("last_scan") else None, "items": items, "pages": [p.name for p in c.pages if p.enabled]}
+
+
+def campaign_stats(st: State, url: str) -> dict:
+    clips = st.db.execute("SELECT COUNT(*) FROM clips WHERE campaign_url=?", (url,)).fetchone()[0]
+    rows = st.db.execute("""SELECT p.* FROM posts p JOIN clips c ON c.id=p.clip_id
+                            WHERE c.campaign_url=? AND p.status='posted'""", (url,)).fetchall()
+    cpm = campaign_cpm(st, url)
+    by_pf: dict[str, int] = {}
+    for r in rows:
+        by_pf[r["platform"]] = by_pf.get(r["platform"], 0) + 1
+    views = sum(r["views"] or 0 for r in rows)
+    return {
+        "clips": clips, "posts": len(rows), "by_platform": by_pf, "views": views,
+        "est_earned": round(views / 1000 * cpm, 2),
+        "vyro_earned": round(sum(r["vyro_earned"] or 0 for r in rows), 2),
+        "submitted": sum(1 for r in rows if r["vyro_status"] == "submitted"),
+        "last_post": max((ts(r["posted_at"]) or 0 for r in rows), default=None) or None,
+    }
+
+
+@app.get("/api/my-campaigns")
+def my_campaigns():
+    st = db()
+    out = []
+    for r in st.db.execute("SELECT rowid, * FROM campaigns WHERE page!='' AND status IN ('pending','ready','done','failed') "
+                           "ORDER BY updated_at DESC"):
+        data = json.loads(r["data"] or "{}")
+        out.append({"id": r["rowid"], "url": r["url"], "title": r["title"] or data.get("title") or r["url"],
+                    "page": r["page"], "status": r["status"], "manual": bot.is_manual(r["url"]),
+                    "pay": data.get("pay_rate", ""), "platforms": data.get("platforms", []),
+                    "materials": len(data.get("material_links", [])), "updated": ts(r["updated_at"]),
+                    **campaign_stats(st, r["url"])})
+    totals = {k: sum(c[k] for c in out) for k in ("clips", "posts", "views", "submitted")}
+    totals.update(est_earned=round(sum(c["est_earned"] for c in out), 2),
+                  vyro_earned=round(sum(c["vyro_earned"] for c in out), 2),
+                  active=sum(1 for c in out if c["status"] in ("pending", "ready")))
+    return {"campaigns": out, "totals": totals}
+
+
+@app.get("/api/campaign/{rowid}")
+def campaign_detail(rowid: int):
+    st = db()
+    r = st.db.execute("SELECT rowid, * FROM campaigns WHERE rowid=?", (rowid,)).fetchone()
+    if not r:
+        raise HTTPException(404)
+    data = json.loads(r["data"] or "{}")
+    clips = []
+    for c in st.db.execute("SELECT * FROM clips WHERE campaign_url=? ORDER BY virality DESC", (r["url"],)):
+        meta = json.loads(c["meta"])
+        posts = [{"platform": p["platform"], "status": p["status"], "url": p["url"], "views": p["views"],
+                  "vyro": p["vyro_status"], "vyro_earned": p["vyro_earned"], "vyro_state": p["vyro_state"],
+                  "error": p["error"], "at": ts(p["posted_at"])}
+                 for p in st.db.execute("SELECT * FROM posts WHERE clip_id=?", (c["id"],))]
+        clips.append({"id": c["id"], "title": meta.get("title", ""), "score": c["virality"], "status": c["status"],
+                      "posts": posts})
+    return {"id": r["rowid"], "url": r["url"], "title": r["title"] or data.get("title") or r["url"],
+            "page": r["page"], "status": r["status"], "manual": bot.is_manual(r["url"]),
+            "pay": data.get("pay_rate", ""), "platforms": data.get("platforms", []), "rules": data.get("rules", ""),
+            "required_caption": data.get("required_caption", ""), "materials": data.get("material_links", []),
+            "stats": campaign_stats(st, r["url"]), "clips": clips}
+
 
 @app.get("/api/campaigns")
 def campaigns_list():
@@ -1090,7 +1196,11 @@ def selftest() -> int:
     def modules():
         from clipper import telegram as _t, tiktok as _k, vpn as _v, vyro as _y  # noqa: F401
         import multipart  # noqa: F401  (file uploads in Add Video)
-        return "telegram, tiktok, vpn, vyro"
+        extra = ""
+        if sys.platform == "win32":
+            import pystray  # noqa: F401  (tray icon)
+            extra = ", tray"
+        return "telegram, tiktok, vpn, vyro" + extra
 
     def web_ui():
         assert (WEB / "index.html").exists() and (WEB / "app.js").exists()
@@ -1101,36 +1211,259 @@ def selftest() -> int:
         engine_stop.set()
         return "dashboard + API respond"
 
+    def free_clips():
+        from clipper import free
+        from clipper.config import Campaign
+        segs, t = [], 0.0
+        for i, txt in enumerate(["Welcome to the show.", "Nobody believed me.", "Wait, you were broke at 25?",
+                                 "I made my first million in two years!", "The secret is simple."] * 8):
+            segs.append({"start": t, "end": t + 4, "text": txt, "words": []})
+            t += 4
+        camp = Campaign()
+        camp.clips_per_video = 2
+        ideas = free.pick_clips(segs, "test", camp)
+        assert len(ideas) == 2 and all(camp.min_seconds <= i.end - i.start <= camp.max_seconds for i in ideas), ideas
+        return "clips picked without an API key"
+
+    def update_reachable():
+        rel = latest_release(force=True)
+        assert rel["build"] > 0, rel
+        return f"latest release build {rel['build']}"
+
     print("Rare Cash self-test")
-    for name, fn in [("ffmpeg", ffmpeg), ("video render", render), ("whisper", whisper), ("opencv face", opencv),
+    for name, fn in [("free mode clips", free_clips), ("update check", update_reachable), ("ffmpeg", ffmpeg), ("video render", render), ("whisper", whisper), ("opencv face", opencv),
                      ("browser", browser), ("youtube api", youtube_api), ("vpn engine", vpn_engine), ("modules", modules), ("dashboard", web_ui)]:
         check(name, fn)
     print("ALL OK" if all(results) else "SOME CHECKS FAILED")
     return 0 if all(results) else 1
 
 
+# ---- desktop app experience: own window, hidden console, tray icon ------------------------
+
+APP_SERVER = None  # the running uvicorn.Server (so the tray can stop it)
+
+
+def open_app_window(url: str) -> None:
+    """Open the dashboard as its own app window (Edge/Chrome app mode: no tabs, no address bar)."""
+    sb = browser_agent.system_browser()
+    if sb:
+        try:
+            subprocess.Popen([sb[1], f"--app={url}", f"--user-data-dir={APP_DIR / 'app_window'}",
+                              "--window-size=1380,900", "--no-first-run", "--no-default-browser-check"])
+            return
+        except OSError:
+            pass
+    webbrowser.open(url)
+
+
+def hide_console() -> None:
+    if sys.platform != "win32":
+        return
+    try:
+        import ctypes
+        hwnd = ctypes.windll.kernel32.GetConsoleWindow()
+        if hwnd:
+            ctypes.windll.user32.ShowWindow(hwnd, 0)  # SW_HIDE; ffmpeg etc. keep using this hidden console
+    except Exception:
+        pass
+
+
+def already_running(port: int) -> bool:
+    import requests
+    try:
+        with requests.Session() as s:
+            s.trust_env = False  # never through a VPN proxy for localhost
+            return "engine_alive" in s.get(f"http://127.0.0.1:{port}/api/overview", timeout=2).json()
+    except Exception:
+        return False
+
+
+def quit_app() -> None:
+    engine_stop.set()
+    try:
+        vpn.tunnel.stop(clear_env=False)
+    except Exception:
+        pass
+    if APP_SERVER is not None:
+        APP_SERVER.should_exit = True
+
+
+def start_tray(url: str) -> None:
+    """Tray icon next to the clock: open dashboard, bot on/off, quit. Windows only; skipped if unavailable."""
+    if sys.platform != "win32":
+        return
+    try:
+        import pystray
+        from PIL import Image, ImageDraw
+    except Exception:
+        return
+    img = Image.new("RGBA", (64, 64), (0, 0, 0, 0))
+    d = ImageDraw.Draw(img)
+    d.rounded_rectangle((2, 2, 62, 62), radius=16, fill=(17, 18, 20, 255))
+    d.polygon([(32, 12), (52, 27), (32, 54), (12, 27)], fill=(255, 255, 255, 255))
+
+    def toggle_bot(icon, item):
+        st = db()
+        st.set("enabled", "0" if st.get("enabled", "1") == "1" else "1")
+
+    menu = pystray.Menu(
+        pystray.MenuItem("Dashboard kholo", lambda i, it: open_app_window(url), default=True),
+        pystray.MenuItem(lambda it: "Bot OFF karo" if db().get("enabled", "1") == "1" else "Bot ON karo", toggle_bot),
+        pystray.MenuItem("Rare Cash band karo", lambda i, it: (i.stop(), quit_app())),
+    )
+    icon = pystray.Icon("RareCash", img, "Rare Cash (bot chal raha hai)", menu)
+    threading.Thread(target=icon.run, daemon=True, name="rarecash-tray").start()
+
+
+_update_cache: dict = {"at": 0.0, "data": None}
+
+
+RELEASE_VERSION = "https://github.com/Fardin99200/Fardin99200/releases/download/rarecash-latest/version.json"
+
+
+def _http_get(url: str, **kw):
+    """GitHub is not region-locked: go direct first (a VPN kill switch or a dead tunnel must not block updates),
+    then through the system/VPN proxy."""
+    import requests
+    errors = []
+    for direct in (True, False):
+        try:
+            with requests.Session() as s:
+                s.trust_env = not direct
+                r = s.get(url, timeout=kw.pop("timeout", 20) if direct else 30, allow_redirects=True, **kw)
+                r.raise_for_status()
+                return r
+        except Exception as e:
+            code = getattr(getattr(e, "response", None), "status_code", None)
+            errors.append(f"{'direct' if direct else 'proxy'}: {code or type(e).__name__}")
+    raise RuntimeError(", ".join(errors))
+
+
+def latest_release(force: bool = False) -> dict:
+    import re as _re
+    if not force and _update_cache["data"] and time.time() - _update_cache["at"] < 600:
+        return _update_cache["data"]
+    data, errs = None, []
+    try:  # small file next to the installer: no GitHub API rate limit
+        v = _http_get(RELEASE_VERSION).json()
+        data = {"build": int(v.get("build", 0)), "notes": f"build 1.0.{v.get('build')}, commit {v.get('sha', '')[:7]}"}
+    except Exception as e:
+        errs.append(f"version.json {e}")
+    if not data or not data["build"]:
+        try:
+            body = _http_get(RELEASE_API, headers={"Accept": "application/vnd.github+json"}).json().get("body") or ""
+            m = _re.search(r"build 1\.0\.(\d+)", body)
+            data = {"build": int(m.group(1)) if m else 0, "notes": body[:300]}
+        except Exception as e:
+            errs.append(f"api {e}")
+    if not data or not data["build"]:
+        raise RuntimeError("; ".join(errs) or "no build number")
+    _update_cache.update(at=time.time(), data=data)
+    return data
+
+
+@app.get("/api/update")
+def update_check(force: bool = False):
+    can = getattr(sys, "frozen", False) and sys.platform == "win32"
+    out = {"current": APP_VERSION.get("build", 0), "can_update": can, "state": db().get("update_state", "")}
+    try:
+        rel = latest_release(force)
+        out.update(latest=rel["build"], available=can and rel["build"] > out["current"])
+    except Exception as e:
+        out.update(latest=None, available=False, error=f"Update check nahi hua ({str(e)[:160]})")
+    return out
+
+
+@app.post("/api/update")
+def update_install():
+    """Download the newest installer, run it silently, and let it restart Rare Cash. Settings and data stay."""
+    if not (getattr(sys, "frozen", False) and sys.platform == "win32"):
+        raise HTTPException(400, "Auto-update sirf installed Windows app mein chalta hai")
+
+    def run():
+        import requests
+        st = State("bot.db")
+        try:
+            st.set("update_state", "downloading")
+            dest = Path(os.environ.get("TEMP", str(APP_DIR))) / "RareCash-Setup-update.exe"
+            last = None
+            for direct in (True, False):  # direct first, then through the proxy
+                try:
+                    with requests.Session() as sess:
+                        sess.trust_env = not direct
+                        with sess.get(RELEASE_FILE, stream=True, timeout=60) as r:
+                            r.raise_for_status()
+                            with open(dest, "wb") as f:
+                                for chunk in r.iter_content(1024 * 1024):
+                                    f.write(chunk)
+                    if dest.stat().st_size < 20_000_000:
+                        raise RuntimeError("download adhoora")
+                    last = None
+                    break
+                except Exception as e:
+                    last = e
+            if last:
+                raise last
+            st.set("update_state", "installing")
+            flags = getattr(subprocess, "DETACHED_PROCESS", 0) | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
+            subprocess.Popen([str(dest), "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/CLOSEAPPLICATIONS",
+                              "/LAUNCH=1"], creationflags=flags, close_fds=True)
+            time.sleep(2)
+            st.set("update_state", "")
+            quit_app()  # free the files; the installer starts the new version when it is done
+        except Exception as e:
+            st.set("update_state", f"error: {e}"[:200])
+
+    threading.Thread(target=run, daemon=True).start()
+    return {"ok": True, "message": "Naya version download ho raha hai. Install hoke Rare Cash khud dobara khulega (1-3 minute)."}
+
+
+@app.post("/api/quit")
+def api_quit():
+    threading.Timer(0.5, quit_app).start()
+    return {"ok": True, "message": "Rare Cash band ho raha hai"}
+
+
 def main() -> None:
+    global APP_SERVER
     import uvicorn
 
     load_dotenv(ENV_FILE)
     ap = argparse.ArgumentParser()
     ap.add_argument("--port", type=int, default=None)
-    ap.add_argument("--no-browser", action="store_true")
+    ap.add_argument("--no-browser", action="store_true", help="start in the background (tray only)")
+    ap.add_argument("--show-console", action="store_true", help="keep the log window visible")
     ap.add_argument("--selftest", action="store_true", help="check that every part works, then exit")
+    ap.add_argument("--e2e", action="store_true", help="Windows end-to-end checks (used by the build)")
     args = ap.parse_args()
     if args.selftest:
         sys.exit(selftest())
+    if args.e2e:
+        from clipper import e2e
+        sys.exit(e2e.run(open_app_window))
+    bootstrap_app_dir()
+    load_dotenv(ENV_FILE)
     global SERVER_HOST, SERVER_PORT
     c = cfg()
     SERVER_PORT = args.port or c.remote.port
     SERVER_HOST = "0.0.0.0" if c.remote.lan_enabled and db().get("pin_hash") else "127.0.0.1"
     url = f"http://localhost:{SERVER_PORT}"
-    print(f"\n  Rare Cash dashboard: {url}\n  (band karne ke liye ye window band karo ya Ctrl+C)\n")
-    if not args.no_browser:
-        threading.Timer(1.5, lambda: webbrowser.open(url)).start()
+
+    if already_running(SERVER_PORT):  # double-clicked again: just bring up the window
+        if not args.no_browser:
+            open_app_window(url)
+        return
+
+    print(f"\n  Rare Cash dashboard: {url}\n  (band karne ke liye tray icon → 'Rare Cash band karo', ya Ctrl+C)\n")
     if SERVER_HOST != "127.0.0.1":
         print(f"  Phone pe (same Wi-Fi): http://{lan_ip()}:{SERVER_PORT}  (PIN ke saath)\n")
-    uvicorn.run(app, host=SERVER_HOST, port=SERVER_PORT, log_level="warning")
+    if getattr(sys, "frozen", False) and not args.show_console:
+        hide_console()
+    start_tray(url)
+    if not args.no_browser:
+        threading.Timer(1.5, lambda: open_app_window(url)).start()
+    APP_SERVER = uvicorn.Server(uvicorn.Config(app, host=SERVER_HOST, port=SERVER_PORT, log_level="warning"))
+    APP_SERVER.run()
 
 
 if __name__ == "__main__":

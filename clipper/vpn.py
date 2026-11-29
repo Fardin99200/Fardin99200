@@ -161,6 +161,77 @@ def _port_open(port: int) -> bool:
         return s.connect_ex(("127.0.0.1", port)) == 0
 
 
+def _kill_orphan_engines() -> int:
+    """Stop wireproxy processes left behind by an earlier Rare Cash (e.g. killed by an installer). Windows only;
+    only processes running our own VPN engine file are touched."""
+    if os.name != "nt":
+        return 0
+    exe = str(binary_path().resolve()).lower().replace("'", "''")
+    ps = ("$n=0; Get-CimInstance Win32_Process -Filter \"Name='wireproxy.exe'\" | Where-Object { $_.ExecutablePath -and "
+          f"$_.ExecutablePath.ToLower() -eq '{exe}' }} | ForEach-Object {{ Stop-Process -Id $_.ProcessId -Force; $n++ }}; $n")
+    try:
+        out = subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command", ps], capture_output=True,
+                             text=True, timeout=30, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        n = int((out.stdout or "0").strip().splitlines()[-1] or 0)
+    except Exception:
+        return 0
+    if n:
+        time.sleep(1.5)
+    return n
+
+
+def _port_free(port: int) -> bool:
+    """Can we bind this port? (the same thing the engine has to do; more reliable than a connect probe on Windows)"""
+    with socket.socket() as s:
+        try:
+            s.bind(("127.0.0.1", port))
+            return True
+        except OSError:
+            return False
+
+
+def _free_port(start: int) -> int:
+    for port in range(start, start + 100):
+        if _port_free(port):
+            return port
+    raise VPNError("Koi free port nahi mila VPN ke liye")
+
+
+def _tie_to_this_process(proc: subprocess.Popen):
+    """Windows job object: if Rare Cash dies (even force-killed), Windows also stops the VPN engine."""
+    if os.name != "nt":
+        return None
+    try:
+        import ctypes
+        from ctypes import wintypes
+
+        class BASIC(ctypes.Structure):
+            _fields_ = [("PerProcessUserTimeLimit", ctypes.c_int64), ("PerJobUserTimeLimit", ctypes.c_int64),
+                        ("LimitFlags", wintypes.DWORD), ("MinimumWorkingSetSize", ctypes.c_size_t),
+                        ("MaximumWorkingSetSize", ctypes.c_size_t), ("ActiveProcessLimit", wintypes.DWORD),
+                        ("Affinity", ctypes.c_size_t), ("PriorityClass", wintypes.DWORD),
+                        ("SchedulingClass", wintypes.DWORD)]
+
+        class IO(ctypes.Structure):
+            _fields_ = [(n, ctypes.c_uint64) for n in ("r", "w", "o", "rb", "wb", "ob")]
+
+        class EXTENDED(ctypes.Structure):
+            _fields_ = [("BasicLimitInformation", BASIC), ("IoInfo", IO), ("ProcessMemoryLimit", ctypes.c_size_t),
+                        ("JobMemoryLimit", ctypes.c_size_t), ("PeakProcessMemoryUsed", ctypes.c_size_t),
+                        ("PeakJobMemoryUsed", ctypes.c_size_t)]
+
+        k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        k32.CreateJobObjectW.restype = wintypes.HANDLE
+        job = k32.CreateJobObjectW(None, None)
+        info = EXTENDED()
+        info.BasicLimitInformation.LimitFlags = 0x2000  # JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
+        k32.SetInformationJobObject(job, 9, ctypes.byref(info), ctypes.sizeof(info))
+        k32.AssignProcessToJobObject(job, wintypes.HANDLE(int(proc._handle)))
+        return job  # keep the handle open for as long as Rare Cash runs
+    except Exception:
+        return None
+
+
 def set_proxy_env(on: bool) -> None:
     if on:
         for k in PROXY_ENV:
@@ -187,6 +258,8 @@ class Tunnel:
         self.lock = threading.RLock()
         self._log = None
         self.last_check = 0.0
+        self._job = None
+        self.port = HTTP_PORT
 
     def running(self) -> bool:
         return self.proc is not None and self.proc.poll() is None
@@ -201,18 +274,26 @@ class Tunnel:
             set_proxy_env(True)  # kill switch first: nothing leaves directly from now on
             try:
                 exe = ensure_binary()
-                if _port_open(HTTP_PORT):
-                    raise VPNError(f"Port {HTTP_PORT} pe pehle se kuch chal raha hai (RARECASH_VPN_PORT badlo)")
+                port = HTTP_PORT
+                if not _port_free(port):
+                    _kill_orphan_engines()  # an engine left over from an earlier Rare Cash
+                if not _port_free(port):
+                    port = _free_port(port + 1)  # something else uses it: take the next free port
+                global PROXY_URL
+                PROXY_URL = f"http://127.0.0.1:{port}"
+                self.port = port
+                set_proxy_env(True)  # point the kill-switch proxy at the port actually used
                 VPN_DIR.mkdir(exist_ok=True)
                 runtime = VPN_DIR / "wireproxy.conf"
-                runtime.write_text(f"WGConfig = {conf.resolve()}\n\n[http]\nBindAddress = 127.0.0.1:{HTTP_PORT}\n",
+                runtime.write_text(f"WGConfig = {conf.resolve()}\n\n[http]\nBindAddress = 127.0.0.1:{port}\n",
                                    encoding="utf-8")
                 self._log = open(VPN_DIR / "wireproxy.log", "ab")
                 flags = subprocess.CREATE_NO_WINDOW if platform.system() == "Windows" else 0
                 self.proc = subprocess.Popen([str(exe), "-c", str(runtime.resolve())], stdout=self._log,
                                              stderr=subprocess.STDOUT, creationflags=flags)
+                self._job = _tie_to_this_process(self.proc)
                 for _ in range(40):
-                    if _port_open(HTTP_PORT) or not self.running():
+                    if _port_open(port) or not self.running():
                         break
                     time.sleep(0.25)
                 if not self.running():
@@ -285,7 +366,7 @@ class Tunnel:
                 "config": self.config, "error": self.error or ("" if self.state == "off" or self.running()
                                                               else "VPN engine ruk gaya, dobara jod raha hai"),
                 "country": self.country, "ip": masked, "since": self.since,
-                "engine_installed": binary_installed(), "port": HTTP_PORT}
+                "engine_installed": binary_installed(), "port": getattr(self, "port", HTTP_PORT)}
 
 
 tunnel = Tunnel()

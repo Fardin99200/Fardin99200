@@ -14,7 +14,7 @@ vyro:
 # bot Vyro + posting rok deta hai (clips bante rehte hain).
 network:
   vpn_required: false
-  allowed_countries: ["US", "GB", "CA", "AU"]
+  allowed_countries: ["US", "GB", "CA", "AU", "NZ", "IE"]
 
 loop_minutes: 10                  # har 10 minute mein post/submit check
 

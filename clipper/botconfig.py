@@ -21,13 +21,15 @@ class VyroSettings(Strict):
     max_materials_per_campaign: int = 2
     min_cpm_usd: float = 0
     agent_max_steps: int = 30
+    # let extensions you installed in the bot's browser (e.g. a VPN extension) run during bot work
+    allow_extensions: bool = False
 
 
 class NetworkSettings(Strict):
     # VPN guard: Vyro, posting and submitting only run while the internet appears to come
     # from one of these countries (your own VPN app must be connected).
     vpn_required: bool = False
-    allowed_countries: list[str] = ["US", "GB", "CA", "AU"]
+    allowed_countries: list[str] = ["US", "GB", "CA", "AU", "NZ", "IE"]  # English-speaking
 
 
 class TelegramSettings(Strict):

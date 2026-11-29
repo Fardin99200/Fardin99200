@@ -40,6 +40,8 @@ Koi VPN app install nahi karna, admin permission nahi chahiye, aur baaki PC (Chr
 Ye open-source [wireproxy](https://github.com/windtf/wireproxy) (WireGuard) use karta hai.
 Pehli baar Connect karne pe Rare Cash iska ~5 MB engine GitHub se khud download karta hai.
 
+**Free mein apna US VPN banana hai?** Guide: [`vpn-server/ORACLE-FREE-VPN.md`](vpn-server/ORACLE-FREE-VPN.md) (Oracle Cloud Free Tier + ek command).
+
 **Ek cheez chahiye: VPN server ki WireGuard config (`.conf` file).** VPN server kisi provider ka hi hota hai, Rare Cash khud server nahi deta:
 - **Proton VPN** (free plan bhi hai): account → Downloads → WireGuard configuration → platform chuno → server (US/UK) → Create → `.conf` download
 - **Surfshark / NordVPN / Mullvad / PIA** (paid): sab "manual setup → WireGuard" mein `.conf` dete hain
@@ -74,7 +76,10 @@ Dhyan rakho:
    (har naye build pe yahi link latest installer deta hai)
 2. **`RareCash-Setup.exe` double-click** → Next → Install → Finish. Admin password nahi chahiye.
    Windows "protected your PC" bole to **More info → Run anyway** (installer pe signature nahi hai isliye).
-3. Desktop pe **Rare Cash** icon se kholo. Browser mein dashboard khulega. Kaali window khuli rakho.
+3. Desktop pe **Rare Cash** icon se kholo. Rare Cash apni **alag app window** mein khulta hai (Edge app mode: na tabs, na address bar).
+   Neeche ghadi ke paas **tray icon** aata hai: Dashboard kholo / Bot ON-OFF / Band karo.
+   Window band karne pe bhi bot background mein chalta rehta hai; poora band karne ke liye tray → "Rare Cash band karo"
+   (ya Settings → "⏻ Rare Cash band karo"). Exe dobara khologe to wahi chalta hua Rare Cash khulega.
 
 - Install jagah: `%LOCALAPPDATA%\RareCash` (Start menu → "Rare Cash folder"). Tumhara data (bot.db, settings, clips) yahin rehta hai.
 - **Update:** naya `RareCash-Setup.exe` chala do. Tumhari settings, login aur clips bachi rehti hain.
