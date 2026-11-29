@@ -53,7 +53,7 @@ jobs:
           pyinstaller rarecash.py --name RareCash --onedir --console --noconfirm
           --add-data "web;web" --add-data "bot.example.yaml;." --add-data ".env.example;."
           --add-data "bundle/ffmpeg;ffmpeg" --add-data "bundle/vpn_bin;vpn_bin"
-          --hidden-import bot --collect-submodules clipper
+          --hidden-import bot --collect-submodules clipper --hidden-import pystray._win32 --collect-submodules pystray
           --collect-all faster_whisper --collect-all ctranslate2 --collect-all onnxruntime
           --collect-all playwright --collect-data cv2 --collect-data googleapiclient
           --collect-submodules uvicorn --collect-submodules yt_dlp

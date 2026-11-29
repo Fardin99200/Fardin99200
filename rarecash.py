@@ -1090,7 +1090,11 @@ def selftest() -> int:
     def modules():
         from clipper import telegram as _t, tiktok as _k, vpn as _v, vyro as _y  # noqa: F401
         import multipart  # noqa: F401  (file uploads in Add Video)
-        return "telegram, tiktok, vpn, vyro"
+        extra = ""
+        if sys.platform == "win32":
+            import pystray  # noqa: F401  (tray icon)
+            extra = ", tray"
+        return "telegram, tiktok, vpn, vyro" + extra
 
     def web_ui():
         assert (WEB / "index.html").exists() and (WEB / "app.js").exists()
@@ -1109,13 +1113,98 @@ def selftest() -> int:
     return 0 if all(results) else 1
 
 
+# ---- desktop app experience: own window, hidden console, tray icon ------------------------
+
+APP_SERVER = None  # the running uvicorn.Server (so the tray can stop it)
+
+
+def open_app_window(url: str) -> None:
+    """Open the dashboard as its own app window (Edge/Chrome app mode: no tabs, no address bar)."""
+    sb = browser_agent.system_browser()
+    if sb:
+        try:
+            subprocess.Popen([sb[1], f"--app={url}", f"--user-data-dir={APP_DIR / 'app_window'}",
+                              "--window-size=1380,900", "--no-first-run", "--no-default-browser-check"])
+            return
+        except OSError:
+            pass
+    webbrowser.open(url)
+
+
+def hide_console() -> None:
+    if sys.platform != "win32":
+        return
+    try:
+        import ctypes
+        hwnd = ctypes.windll.kernel32.GetConsoleWindow()
+        if hwnd:
+            ctypes.windll.user32.ShowWindow(hwnd, 0)  # SW_HIDE; ffmpeg etc. keep using this hidden console
+    except Exception:
+        pass
+
+
+def already_running(port: int) -> bool:
+    import requests
+    try:
+        with requests.Session() as s:
+            s.trust_env = False  # never through a VPN proxy for localhost
+            return "engine_alive" in s.get(f"http://127.0.0.1:{port}/api/overview", timeout=2).json()
+    except Exception:
+        return False
+
+
+def quit_app() -> None:
+    engine_stop.set()
+    try:
+        vpn.tunnel.stop(clear_env=False)
+    except Exception:
+        pass
+    if APP_SERVER is not None:
+        APP_SERVER.should_exit = True
+
+
+def start_tray(url: str) -> None:
+    """Tray icon next to the clock: open dashboard, bot on/off, quit. Windows only; skipped if unavailable."""
+    if sys.platform != "win32":
+        return
+    try:
+        import pystray
+        from PIL import Image, ImageDraw
+    except Exception:
+        return
+    img = Image.new("RGBA", (64, 64), (0, 0, 0, 0))
+    d = ImageDraw.Draw(img)
+    d.rounded_rectangle((2, 2, 62, 62), radius=16, fill=(17, 18, 20, 255))
+    d.polygon([(32, 12), (52, 27), (32, 54), (12, 27)], fill=(255, 255, 255, 255))
+
+    def toggle_bot(icon, item):
+        st = db()
+        st.set("enabled", "0" if st.get("enabled", "1") == "1" else "1")
+
+    menu = pystray.Menu(
+        pystray.MenuItem("Dashboard kholo", lambda i, it: open_app_window(url), default=True),
+        pystray.MenuItem(lambda it: "Bot OFF karo" if db().get("enabled", "1") == "1" else "Bot ON karo", toggle_bot),
+        pystray.MenuItem("Rare Cash band karo", lambda i, it: (i.stop(), quit_app())),
+    )
+    icon = pystray.Icon("RareCash", img, "Rare Cash (bot chal raha hai)", menu)
+    threading.Thread(target=icon.run, daemon=True, name="rarecash-tray").start()
+
+
+@app.post("/api/quit")
+def api_quit():
+    threading.Timer(0.5, quit_app).start()
+    return {"ok": True, "message": "Rare Cash band ho raha hai"}
+
+
 def main() -> None:
+    global APP_SERVER
     import uvicorn
 
     load_dotenv(ENV_FILE)
     ap = argparse.ArgumentParser()
     ap.add_argument("--port", type=int, default=None)
-    ap.add_argument("--no-browser", action="store_true")
+    ap.add_argument("--no-browser", action="store_true", help="start in the background (tray only)")
+    ap.add_argument("--show-console", action="store_true", help="keep the log window visible")
     ap.add_argument("--selftest", action="store_true", help="check that every part works, then exit")
     args = ap.parse_args()
     if args.selftest:
@@ -1125,12 +1214,22 @@ def main() -> None:
     SERVER_PORT = args.port or c.remote.port
     SERVER_HOST = "0.0.0.0" if c.remote.lan_enabled and db().get("pin_hash") else "127.0.0.1"
     url = f"http://localhost:{SERVER_PORT}"
-    print(f"\n  Rare Cash dashboard: {url}\n  (band karne ke liye ye window band karo ya Ctrl+C)\n")
-    if not args.no_browser:
-        threading.Timer(1.5, lambda: webbrowser.open(url)).start()
+
+    if already_running(SERVER_PORT):  # double-clicked again: just bring up the window
+        if not args.no_browser:
+            open_app_window(url)
+        return
+
+    print(f"\n  Rare Cash dashboard: {url}\n  (band karne ke liye tray icon → 'Rare Cash band karo', ya Ctrl+C)\n")
     if SERVER_HOST != "127.0.0.1":
         print(f"  Phone pe (same Wi-Fi): http://{lan_ip()}:{SERVER_PORT}  (PIN ke saath)\n")
-    uvicorn.run(app, host=SERVER_HOST, port=SERVER_PORT, log_level="warning")
+    if getattr(sys, "frozen", False) and not args.show_console:
+        hide_console()
+    start_tray(url)
+    if not args.no_browser:
+        threading.Timer(1.5, lambda: open_app_window(url)).start()
+    APP_SERVER = uvicorn.Server(uvicorn.Config(app, host=SERVER_HOST, port=SERVER_PORT, log_level="warning"))
+    APP_SERVER.run()
 
 
 if __name__ == "__main__":

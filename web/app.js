@@ -746,6 +746,7 @@ async function renderSettings() {
           <h2>Bot</h2>
           <label class="field"><span>Round har kitne minute</span><input type="number" min="1" name="loop_minutes" value="${s.loop_minutes}"></label>
           <label class="check"><input type="checkbox" id="autoStart"> PC on hote hi Rare Cash apne aap chalu ho (Windows)</label>
+          <button type="button" class="danger" style="margin-bottom:12px" onclick="quitApp()">⏻ Rare Cash band karo</button>
           <label class="check"><input type="checkbox" id="darkTheme" ${localStorage.theme === "dark" ? "checked" : ""}> Dark theme</label>
         </div>
       </div>
@@ -884,6 +885,11 @@ async function vyroLogin(mode = "bot", link = "") {
 }
 async function syncEarnings() { await act(() => api("/api/vyro/sync-earnings", { method: "POST" })); setTimeout(() => STATE.tab === "earnings" && renderEarnings(), 90000); }
 async function ttPasteGo() { await act(() => api("/api/tiktok/paste", { method: "POST", body: { url: $("#ttPaste").value } })); }
+async function quitApp() {
+  if (!confirm("Rare Cash poora band karna hai? (bot bhi ruk jayega)")) return;
+  await act(() => api("/api/quit", { method: "POST" }));
+  setTimeout(() => { document.body.innerHTML = '<div class="empty" style="margin-top:20vh"><b>Rare Cash band ho gaya</b>Dobara kholne ke liye Desktop pe Rare Cash icon dabao.</div>'; }, 800);
+}
 async function tgTest() { await act(() => api("/api/telegram/test", { method: "POST" })); }
 async function tgUse() { await act(() => api("/api/telegram/use-pending", { method: "POST" })); renderSettings(); }
 async function vyroLoginDone() { await act(() => api("/api/vyro/login-done", { method: "POST" })); setTimeout(renderSettings, 20000); }
