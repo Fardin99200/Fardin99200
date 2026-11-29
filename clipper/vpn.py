@@ -180,9 +180,19 @@ def _kill_orphan_engines() -> int:
     return n
 
 
+def _port_free(port: int) -> bool:
+    """Can we bind this port? (the same thing the engine has to do; more reliable than a connect probe on Windows)"""
+    with socket.socket() as s:
+        try:
+            s.bind(("127.0.0.1", port))
+            return True
+        except OSError:
+            return False
+
+
 def _free_port(start: int) -> int:
     for port in range(start, start + 100):
-        if not _port_open(port):
+        if _port_free(port):
             return port
     raise VPNError("Koi free port nahi mila VPN ke liye")
 
@@ -265,9 +275,9 @@ class Tunnel:
             try:
                 exe = ensure_binary()
                 port = HTTP_PORT
-                if _port_open(port):
+                if not _port_free(port):
                     _kill_orphan_engines()  # an engine left over from an earlier Rare Cash
-                if _port_open(port):
+                if not _port_free(port):
                     port = _free_port(port + 1)  # something else uses it: take the next free port
                 global PROXY_URL
                 PROXY_URL = f"http://127.0.0.1:{port}"
