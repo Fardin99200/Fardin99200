@@ -1225,8 +1225,13 @@ def selftest() -> int:
         assert len(ideas) == 2 and all(camp.min_seconds <= i.end - i.start <= camp.max_seconds for i in ideas), ideas
         return "clips picked without an API key"
 
+    def update_reachable():
+        rel = latest_release(force=True)
+        assert rel["build"] > 0, rel
+        return f"latest release build {rel['build']}"
+
     print("Rare Cash self-test")
-    for name, fn in [("free mode clips", free_clips), ("ffmpeg", ffmpeg), ("video render", render), ("whisper", whisper), ("opencv face", opencv),
+    for name, fn in [("free mode clips", free_clips), ("update check", update_reachable), ("ffmpeg", ffmpeg), ("video render", render), ("whisper", whisper), ("opencv face", opencv),
                      ("browser", browser), ("youtube api", youtube_api), ("vpn engine", vpn_engine), ("modules", modules), ("dashboard", web_ui)]:
         check(name, fn)
     print("ALL OK" if all(results) else "SOME CHECKS FAILED")
@@ -1313,16 +1318,46 @@ def start_tray(url: str) -> None:
 _update_cache: dict = {"at": 0.0, "data": None}
 
 
+RELEASE_VERSION = "https://github.com/Fardin99200/Fardin99200/releases/download/rarecash-latest/version.json"
+
+
+def _http_get(url: str, **kw):
+    """GitHub is not region-locked: go direct first (a VPN kill switch or a dead tunnel must not block updates),
+    then through the system/VPN proxy."""
+    import requests
+    errors = []
+    for direct in (True, False):
+        try:
+            with requests.Session() as s:
+                s.trust_env = not direct
+                r = s.get(url, timeout=kw.pop("timeout", 20) if direct else 30, allow_redirects=True, **kw)
+                r.raise_for_status()
+                return r
+        except Exception as e:
+            code = getattr(getattr(e, "response", None), "status_code", None)
+            errors.append(f"{'direct' if direct else 'proxy'}: {code or type(e).__name__}")
+    raise RuntimeError(", ".join(errors))
+
+
 def latest_release(force: bool = False) -> dict:
     import re as _re
-    import requests
-    if not force and _update_cache["data"] and time.time() - _update_cache["at"] < 3600:
+    if not force and _update_cache["data"] and time.time() - _update_cache["at"] < 600:
         return _update_cache["data"]
-    r = requests.get(RELEASE_API, timeout=15, headers={"Accept": "application/vnd.github+json"})
-    r.raise_for_status()
-    body = r.json().get("body") or ""
-    m = _re.search(r"build 1\.0\.(\d+)", body)
-    data = {"build": int(m.group(1)) if m else 0, "notes": body[:300]}
+    data, errs = None, []
+    try:  # small file next to the installer: no GitHub API rate limit
+        v = _http_get(RELEASE_VERSION).json()
+        data = {"build": int(v.get("build", 0)), "notes": f"build 1.0.{v.get('build')}, commit {v.get('sha', '')[:7]}"}
+    except Exception as e:
+        errs.append(f"version.json {e}")
+    if not data or not data["build"]:
+        try:
+            body = _http_get(RELEASE_API, headers={"Accept": "application/vnd.github+json"}).json().get("body") or ""
+            m = _re.search(r"build 1\.0\.(\d+)", body)
+            data = {"build": int(m.group(1)) if m else 0, "notes": body[:300]}
+        except Exception as e:
+            errs.append(f"api {e}")
+    if not data or not data["build"]:
+        raise RuntimeError("; ".join(errs) or "no build number")
     _update_cache.update(at=time.time(), data=data)
     return data
 
@@ -1335,7 +1370,7 @@ def update_check(force: bool = False):
         rel = latest_release(force)
         out.update(latest=rel["build"], available=can and rel["build"] > out["current"])
     except Exception as e:
-        out.update(latest=None, available=False, error=f"Update check nahi hua: {type(e).__name__}")
+        out.update(latest=None, available=False, error=f"Update check nahi hua ({str(e)[:160]})")
     return out
 
 
@@ -1351,11 +1386,24 @@ def update_install():
         try:
             st.set("update_state", "downloading")
             dest = Path(os.environ.get("TEMP", str(APP_DIR))) / "RareCash-Setup-update.exe"
-            with requests.get(RELEASE_FILE, stream=True, timeout=60) as r:
-                r.raise_for_status()
-                with open(dest, "wb") as f:
-                    for chunk in r.iter_content(1024 * 1024):
-                        f.write(chunk)
+            last = None
+            for direct in (True, False):  # direct first, then through the proxy
+                try:
+                    with requests.Session() as sess:
+                        sess.trust_env = not direct
+                        with sess.get(RELEASE_FILE, stream=True, timeout=60) as r:
+                            r.raise_for_status()
+                            with open(dest, "wb") as f:
+                                for chunk in r.iter_content(1024 * 1024):
+                                    f.write(chunk)
+                    if dest.stat().st_size < 20_000_000:
+                        raise RuntimeError("download adhoora")
+                    last = None
+                    break
+                except Exception as e:
+                    last = e
+            if last:
+                raise last
             st.set("update_state", "installing")
             flags = getattr(subprocess, "DETACHED_PROCESS", 0) | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
             subprocess.Popen([str(dest), "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/CLOSEAPPLICATIONS",

@@ -145,4 +145,7 @@ jobs:
           }
           gh release upload rarecash-latest dist_installer/RareCash-Setup.exe --clobber
           if ($LASTEXITCODE -ne 0) { throw "upload failed" }
+          # uploaded after the installer, so an app never sees a build number whose installer isn't there yet
+          gh release upload rarecash-latest version.json --clobber
+          if ($LASTEXITCODE -ne 0) { throw "version upload failed" }
           echo "Download: https://github.com/${{ github.repository }}/releases/download/rarecash-latest/RareCash-Setup.exe"
