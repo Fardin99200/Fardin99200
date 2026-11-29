@@ -88,42 +88,95 @@ def is_manual(campaign_url: str) -> bool:
 
 # ---------------------------------------------------------------- 1. scan
 
+def scan_status(st: State, ok: bool, msg: str, count: int | None = None, how: str = "") -> None:
+    st.set("scan_status", json.dumps({"at": time.time(), "ok": ok, "msg": msg, "count": count, "how": how},
+                                     ensure_ascii=False))
+
+
+def has_claude() -> bool:
+    return bool(os.environ.get("ANTHROPIC_API_KEY", "").strip())
+
+
+def list_marketplace(b: Browser, cfg: BotConfig, active: BotConfig) -> tuple[list[dict], str]:
+    """Fast page read first (no AI). Claude agent only if the page layout wasn't recognised."""
+    try:
+        found = vyro.quick_scan(b, cfg)
+        if found:
+            return found, "direct"
+        log.info("  direct read found nothing, trying the AI agent")
+    except vyro.LoginRequired:
+        raise
+    except Exception as e:
+        log.warning(f"  direct read failed: {e}")
+    if not has_claude():
+        return [], "direct"
+    return vyro.scan_campaigns(b, active), "ai"
+
+
 def scan(cfg: BotConfig, st: State) -> None:
     active = cfg.model_copy(update={"pages": [p for p in cfg.pages if p.enabled]})
     pending = st.campaigns("pending")  # Vyro links you added in the dashboard
-    if not active.pages and not pending:
-        return
     status(st, "Vyro pe naye campaigns dhundh raha hai")
     log.info("Scanning Vyro campaigns...")
-    with browser(cfg) as b:
-        for row in pending:
-            read_campaign(b, cfg, st, row["url"], row["title"] or "", json.loads(row["data"]), row["page"], active)
+    scan_status(st, True, "Scan chal raha hai...", None, "")
+    try:
+        with browser(cfg) as b:
+            if has_claude():
+                for row in pending:
+                    read_campaign(b, cfg, st, row["url"], row["title"] or "", json.loads(row["data"]), row["page"], active)
 
-        if not active.pages:
-            return
-        found = vyro.scan_campaigns(b, active)
-        log.info(f"  {len(found)} campaigns on Vyro")
-        st.set("vyro_marketplace", json.dumps({"at": time.time(), "items": found}, ensure_ascii=False))
-        new = [c for c in found if c.get("url") and not st.campaign_known(c["url"])]
-        if not new:
-            return
-        routes = {r.url: r for r in vyro.route_campaigns(new, active)}
-        accepted = 0
-        for c in new:
-            r = routes.get(c["url"])
-            page = r.page if r and active.page(r.page) else ""
-            c["cpm_usd"] = r.cpm_usd if r else None
-            cpm_ok = c["cpm_usd"] is None or c["cpm_usd"] >= cfg.vyro.min_cpm_usd
-            usable = page and cpm_ok and any(platform_allowed(p, c.get("platforms") or [])
-                                             for p in page_platforms(active.page(page)))
-            if not usable:
-                st.add_campaign(c["url"], c.get("title", ""), {**c, "skip_reason": r.reason if r else "no match"}, "", "skipped")
-                log.info(f"  skip: {c.get('title')} ({r.reason if r else 'no route'})")
-                continue
-            if accepted >= cfg.vyro.max_new_campaigns_per_scan:
-                continue  # left unknown, so the next scan picks it up
-            if read_campaign(b, cfg, st, c["url"], c.get("title", ""), c, page):
-                accepted += 1
+            found, how = list_marketplace(b, cfg, active)
+            log.info(f"  {len(found)} campaigns on Vyro ({how})")
+            st.set("vyro_marketplace", json.dumps({"at": time.time(), "items": found}, ensure_ascii=False))
+            if found:
+                scan_status(st, True, f"{len(found)} campaigns mile", len(found), how)
+            else:
+                where = b.page.url
+                text = ""
+                try:
+                    text = (b.page.inner_text("body") or "").lower()
+                except Exception:
+                    pass
+                if "not available in your region" in text:
+                    msg = ("Vyro bol raha hai 'Not available in your region': bot ka browser abhi India IP pe hai. "
+                           "VPN on karo (Rare Cash VPN, ya bot browser mein VeePN extension).")
+                else:
+                    msg = f"Vyro page pe koi campaign card nahi mila ({where})."
+                    if not has_claude():
+                        msg += " Claude API key daal do to AI se dhundhega."
+                scan_status(st, False, msg, 0, how)
+
+            if not active.pages or not has_claude():
+                return  # marketplace list only; joining needs pages + Claude
+            new = [c for c in found if c.get("url") and not st.campaign_known(c["url"])
+                   and c.get("region_ok", True) and not c.get("locked")]
+            if not new:
+                return
+            routes = {r.url: r for r in vyro.route_campaigns(new, active)}
+            accepted = 0
+            for c in new:
+                r = routes.get(c["url"])
+                page = r.page if r and active.page(r.page) else ""
+                c["cpm_usd"] = (r.cpm_usd if r else None) or c.get("cpm_usd")
+                cpm_ok = c["cpm_usd"] is None or c["cpm_usd"] >= cfg.vyro.min_cpm_usd
+                usable = page and cpm_ok and any(platform_allowed(p, c.get("platforms") or [])
+                                                 for p in page_platforms(active.page(page)))
+                if not usable:
+                    st.add_campaign(c["url"], c.get("title", ""), {**c, "skip_reason": r.reason if r else "no match"}, "", "skipped")
+                    log.info(f"  skip: {c.get('title')} ({r.reason if r else 'no route'})")
+                    continue
+                if accepted >= cfg.vyro.max_new_campaigns_per_scan:
+                    continue  # left unknown, so the next scan picks it up
+                if read_campaign(b, cfg, st, c["url"], c.get("title", ""), c, page):
+                    accepted += 1
+    except vyro.LoginRequired:
+        scan_status(st, False, "Vyro login nahi hai / expire ho gaya. Settings → Vyro Login.", 0)
+        raise
+    except Exception as e:
+        cur = json.loads(st.get("scan_status", "{}") or "{}")
+        if not cur.get("count"):
+            scan_status(st, False, f"Scan mein error: {str(e)[:300]}", 0)
+        raise
 
 
 def read_campaign(b: Browser, cfg: BotConfig, st: State, url: str, title: str, data: dict, page: str,
@@ -521,15 +574,20 @@ def vpn_check(cfg: BotConfig, st: State) -> bool:
 def cycle(cfg: BotConfig, st: State) -> None:
     notify.cfg = cfg
     steps = [make_clips, post_due, submit_due, refresh_stats, sync_earnings]
-    if time.time() - float(st.get("last_scan", "0")) >= cfg.vyro.scan_every_hours * 3600 or st.campaigns("pending"):
+    if (time.time() - float(st.get("last_scan", "0")) >= cfg.vyro.scan_every_hours * 3600
+            or st.campaigns("pending") or st.get("scan_now") == "1"):
         steps.insert(0, scan)
         st.set("last_scan", time.time())
+        st.set("scan_now", "0")
     vpn_warned = False
     for step in steps:
         if step.__name__ in NEEDS_VPN and not vpn_check(cfg, st):
+            v = json.loads(st.get("vpn", "{}"))
+            where = v.get("country_name") or "unknown"
+            if step.__name__ == "scan":
+                scan_status(st, False, f"Scan ruka: VPN guard ({where}). VPN on karo, ya VeePN extension use kar rahe ho "
+                                       "to Settings → VPN guard OFF karo.", 0)
             if not vpn_warned:
-                v = json.loads(st.get("vpn", "{}"))
-                where = v.get("country_name") or "unknown"
                 log.warning(f"VPN guard: internet {where} se aa raha hai (allowed: {', '.join(cfg.network.allowed_countries)}). "
                             "Vyro/posting ruki hai, sirf clips ban rahe hain.")
                 status(st, f"VPN band hai ({where}): Vyro aur posting ruki hai")
@@ -586,7 +644,7 @@ def telegram_handlers() -> dict:
         "on": lambda st: (st.set("enabled", "1"), "Bot ON ✅")[1],
         "off": lambda st: (st.set("enabled", "0"), "Bot OFF ⏸ (abhi wala kaam khatam karke rukega)")[1],
         "run": lambda st: (st.set("run_now", "1"), "Ek round abhi chal raha hai ▶")[1],
-        "scan": lambda st: (st.set("last_scan", "0"), st.set("run_now", "1"), "Vyro scan shuru 🔎")[2],
+        "scan": lambda st: (st.set("scan_now", "1"), "Vyro scan shuru 🔎")[1],
         "vpn_on": vpn_on, "vpn_off": vpn_off, "today": today_text,
     }
 
@@ -643,6 +701,22 @@ def run_forever(stop: threading.Event | None = None, once: bool = False) -> None
                 log.error(f"Earnings sync failed: {e}")
                 st.set("earnings_sync", "0")
 
+        if st.get("scan_now") == "1" and st.get("enabled", "1") != "1" and st.get("run_now") != "1":
+            st.set("scan_now", "0")  # asked from the dashboard while the bot is OFF: only list campaigns
+            try:
+                if vpn_check(cfg, st):
+                    scan(cfg, st)
+                    st.set("last_scan", time.time())
+                else:
+                    v = json.loads(st.get("vpn", "{}"))
+                    scan_status(st, False, f"Scan ruka: VPN guard ({v.get('country_name') or 'unknown'}). VPN on karo, "
+                                           "ya VeePN extension use kar rahe ho to Settings → VPN guard OFF karo.", 0)
+            except vyro.LoginRequired as e:
+                st.set("login_required", "1")
+                log.error(f"scan: {e}")
+            except Exception:
+                log.error(f"Scan failed:\n{traceback.format_exc()}")
+
         if st.get("enabled", "1") == "1" or st.get("run_now") == "1" or once:
             st.set("run_now", "0")
             try:
@@ -659,7 +733,7 @@ def run_forever(stop: threading.Event | None = None, once: bool = False) -> None
 
         while time.time() < wake and not stop.is_set():
             if st.get("run_now") == "1" or st.get("login_request") == "1" or st.get("login_verify") == "1" \
-                    or st.get("earnings_sync") == "1":
+                    or st.get("earnings_sync") == "1" or st.get("scan_now") == "1":
                 break
             if st.get("enabled", "1") == "0" and not st.get("status", "").startswith("Bot OFF"):
                 status(st, "Bot OFF hai")

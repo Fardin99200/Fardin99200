@@ -1,6 +1,8 @@
 """Vyro tasks: scan campaigns, read/join a campaign, submit a posted clip."""
 from __future__ import annotations
 
+import re
+
 import anthropic
 from pydantic import BaseModel
 
@@ -94,6 +96,137 @@ Our pages cover these niches, so pay extra attention to matching campaigns:
     out = _check(run_task(b, goal, CAMPAIGN_LIST_SCHEMA, start_url=cfg.vyro.start_url,
                           max_steps=cfg.vyro.agent_max_steps))
     return (out.get("result") or {}).get("campaigns", [])
+
+
+# ---- fast scan without AI: read the campaigns page directly --------------------------------
+
+CARDS_JS = r"""
+() => {
+  // A card = the biggest box around one price label ("$1,000 PER 1M VIEWS" / "2.5 CPM") that holds no other price.
+  const PRICE = /(PER\s*1\s*M\s*VIEWS|PER\s*1,?000\s*VIEWS|\bCPM\b|PER\s*1K)/i;
+  const all = [...document.body.querySelectorAll('*')].filter(el => el.children.length < 40);
+  const labels = all.filter(el => PRICE.test(el.innerText || '') && (el.innerText || '').length < 80
+                                 && ![...el.children].some(ch => PRICE.test(ch.innerText || '')));
+  const priceCount = el => labels.filter(l => el.contains(l)).length;
+  const cards = [];
+  for (const l of labels) {
+    let card = l;
+    while (card.parentElement && card.parentElement !== document.body && priceCount(card.parentElement) === 1) {
+      card = card.parentElement;
+    }
+    if (!cards.includes(card) && (card.innerText || '').length < 1500) cards.push(card);
+  }
+  document.querySelectorAll('[data-rc-card]').forEach(e => e.removeAttribute('data-rc-card'));
+  return cards.map((el, i) => {
+    el.setAttribute('data-rc-card', String(i));
+    const a = el.closest('a[href]') || el.querySelector('a[href]');
+    const img = el.querySelector('img');
+    return {i, text: (el.innerText || '').trim(), href: a ? a.href : '', img: img ? img.src : ''};
+  });
+}
+"""
+
+DIALOG_JS = r"""
+() => { const d = document.querySelector('[role=dialog], dialog[open], [aria-modal=true]');
+        return d ? (d.innerText || '').slice(0, 3000) : ''; }
+"""
+
+_META = re.compile(r"^(\d+\s*(s|m|h|d|w|mo|y)\s+ago|just now|per view|per 1\s*m views|per 1,?000 views|per 1k.*|"
+                   r"locked.*|live|new|open|joined|join|view|details|not available.*|\$[\d,.]+\s*k?"
+                   r"(\s*per.*)?|[\d.]+\s*cpm.*|\d+%.*|\d+\s*(posts?|clips?|submissions?).*)$", re.I)
+
+
+def _money(v: str) -> float:
+    m = re.match(r"\$?\s*([\d,]*\.?\d+)\s*(k|m)?", v.strip(), re.I)
+    if not m:
+        return 0.0
+    n = float(m.group(1).replace(",", ""))
+    return n * {"k": 1_000, "m": 1_000_000}.get((m.group(2) or "").lower(), 1)
+
+
+def _parse_card(text: str) -> dict:
+    lines = [l.strip() for l in text.splitlines() if l.strip()]
+    flat = " ".join(lines)
+    per_million = cpm = None
+    m = re.search(r"(\$\s*[\d,]*\.?\d+\s*[km]?)\s*(?:/|per)?\s*1\s*M\s*views", flat, re.I) \
+        or re.search(r"(\$\s*[\d,]*\.?\d+\s*[km]?)\s*(?:/|per)?\s*(?:1,?000|1k)\s*views", flat, re.I)
+    price = ""
+    if m:
+        price = m.group(1).replace(" ", "")
+        if re.search(r"1\s*M\s*views", m.group(0), re.I):
+            per_million = _money(price)
+            cpm = round(per_million / 1000, 2)
+        else:
+            cpm = _money(price)
+    else:
+        c = re.search(r"\$?\s*([\d.]+)\s*CPM", flat, re.I)
+        if c:
+            cpm = float(c.group(1))
+    rest = [l for l in lines if not _META.match(l) and not re.search(r"per\s*1\s*m\s*views", l, re.I)
+            and l.lower() not in ("youtube", "instagram", "tiktok", "x", "shorts", "reels")]
+    brand = rest[0] if rest else ""
+    others = rest[1:]
+    title = max(others, key=len) if others else brand
+    low = flat.lower()
+    return {"title": f"{brand}: {title}" if brand and title != brand else title, "brand": brand,
+            "pay_rate": (f"{price} per 1M views" if per_million else f"{price} per 1K views") if price
+            else (f"${cpm} CPM" if cpm else ""),
+            "cpm_usd": cpm, "summary": " · ".join(others[:3]) or title, "locked": "locked" in low,
+            "region_ok": "not available in your region" not in low, "platforms": [
+                n for n in ("YouTube", "Instagram", "TikTok") if re.search(rf"\b{n}\b", flat, re.I)]}
+
+
+def campaigns_url(cfg: BotConfig) -> str:
+    from urllib.parse import urljoin, urlparse
+    u = cfg.vyro.start_url
+    return u if "campaign" in urlparse(u).path else urljoin(u, "/campaigns")
+
+
+def quick_scan(b: Browser, cfg: BotConfig, open_cards: bool = True) -> list[dict]:
+    """Read the Vyro campaigns list straight from the page (no AI). Empty list if the layout isn't recognised."""
+    import time
+    b.goto(campaigns_url(cfg))
+    time.sleep(3)
+    url = b.page.url.lower()
+    if any(h in url for h in ("login", "sign-in", "signin", "sign-up", "signup")):
+        raise LoginRequired("Vyro login expired. Run: python bot.py --login")
+    for _ in range(6):  # load everything on long lists
+        b.page.mouse.wheel(0, 4000)
+        time.sleep(0.8)
+    cards = b.page.evaluate(CARDS_JS)
+    out, list_url = [], b.page.url
+    for c in cards[:60]:
+        item = _parse_card(c["text"])
+        link = c["href"] if "c=" in c["href"] or "/campaign" in c["href"] else ""
+        if open_cards and not link:
+            try:  # cards open a details window and put ?c=<id> in the address bar
+                b.page.locator(f'[data-rc-card="{c["i"]}"]').first.click(timeout=5000)
+                time.sleep(1.5)
+                if "c=" in b.page.url and b.page.url != list_url:
+                    link = b.page.url
+                detail = b.page.evaluate(DIALOG_JS)
+                if not detail and b.page.url != list_url:
+                    detail = (b.page.inner_text("body") or "")[:3000]
+                low = detail.lower()
+                item["region_ok"] = "not available in your region" not in low
+                item["locked"] = item["locked"] or "locked for submissions" in low
+                m = re.search(r"([\d.]+)\s*cpm", detail, re.I)
+                if m and not item.get("cpm_usd"):
+                    item["cpm_usd"] = float(m.group(1))
+                lang = re.search(r"Language\s*\n\s*([A-Za-z ]+)", detail)
+                if lang:
+                    item["language"] = lang.group(1).strip()
+                b.page.keyboard.press("Escape")
+                time.sleep(0.6)
+                if b.page.url != list_url:
+                    b.page.go_back(timeout=15000)
+                    time.sleep(1)
+                b.page.evaluate(CARDS_JS)  # re-mark cards after any re-render
+            except Exception:
+                pass
+        item["url"] = link  # "" when Vyro gives no link: still listed, but can't be joined automatically
+        out.append(item)
+    return out
 
 
 def campaign_details(b: Browser, cfg: BotConfig, url: str) -> dict:

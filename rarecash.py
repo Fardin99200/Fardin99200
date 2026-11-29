@@ -576,8 +576,10 @@ def bot_run_now():
 @app.post("/api/bot/scan-now")
 def bot_scan_now():
     st = db()
-    st.set("last_scan", "0")
-    st.set("run_now", "1")
+    st.set("scan_now", "1")
+    scan_status = {"at": time.time(), "ok": True, "msg": "Scan shuru ho raha hai...", "count": None, "how": ""}
+    st.set("scan_status", json.dumps(scan_status))
+    start_engine()
     return {"ok": True}
 
 
@@ -736,7 +738,8 @@ def marketplace():
                           "id": r["rowid"], "state": r["status"], "page": r["page"],
                           "reason": data.get("skip_reason", ""), "cpm": data.get("cpm_usd")})
     c = cfg()
-    return {"at": snap.get("at"), "next_scan": (float(st.get("last_scan", "0")) + c.vyro.scan_every_hours * 3600)
+    return {"scan": json.loads(st.get("scan_status", "{}") or "{}"), "api_key_set": bool(os.getenv("ANTHROPIC_API_KEY")),
+            "at": snap.get("at"), "next_scan": (float(st.get("last_scan", "0")) + c.vyro.scan_every_hours * 3600)
             if st.get("last_scan") else None, "items": items, "pages": [p.name for p in c.pages if p.enabled]}
 
 

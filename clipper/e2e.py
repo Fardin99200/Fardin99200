@@ -24,6 +24,7 @@ PAGES = {
     "/app": '<html><body>loading<script>setTimeout(()=>location.href="/login",300)</script></body></html>',
     "/login": '<html><body><h1>Log in to Vyro</h1><input type="email" placeholder="Enter your email">'
               '<button>Continue with email</button></body></html>',
+    "/campaigns": '<!doctype html><html><body><nav><a href="/campaigns">Campaigns</a> <a href="/earnings">Earnings</a></nav><h1>Campaigns</h1><div class="grid" style="display:grid;grid-template-columns:1fr 1fr"><div class="c" data-id="kick-adin"><img src="x.png"><div><span>Kick Streaming</span></div><div><p>Clip Adin Ross best moments</p></div><div><b>$1,000</b> <span>PER 1M VIEWS</span></div><small>2d ago</small></div><div class="c" data-id="mrbeast"><div><span>MrBeast</span></div><div><p>Beast Games highlight clips</p></div><div><b>$2.5k</b> <span>PER 1M VIEWS</span></div><small>Locked for new posts</small></div><div class="c" data-id="pod"><div><span>Flagrant Podcast</span></div><div><p>Funniest podcast moments</p></div><div><b>$800</b> <span>PER 1M VIEWS</span></div></div></div><div id="dlg" role="dialog" style="display:none"></div><script>document.querySelectorAll(\'.c\').forEach(c => c.onclick = () => {  history.pushState({}, \'\', \'/campaigns?c=\' + c.dataset.id);  const d = document.getElementById(\'dlg\'); d.style.display=\'block\';  d.innerText = \'Details\\n1.0 CPM\\nLanguage\\nEnglish\\n\' + (c.dataset.id===\'pod\' ? \'Not available in your region\' : \'\');});document.addEventListener(\'keydown\', e => { if (e.key===\'Escape\') { document.getElementById(\'dlg\').style.display=\'none\'; history.pushState({}, \'\', \'/campaigns\'); }});</script></body></html>',
     "/dash": '<html><head><title>Vyro</title></head><body><h1>Campaigns</h1><a href="/c/1">Podcast</a></body></html>',
 }
 
@@ -269,7 +270,24 @@ def run(open_app_window) -> int:
         return (f"port {vpn.HTTP_PORT} was busy -> used {vpn.tunnel.port}; page fetched through a real WireGuard tunnel;"
                 " VPN OFF restored the network; leftover engine on the usual port was cleaned up")
 
-    tests = [("login check: logged out", verify_detects_logged_out),
+    def campaigns_scan_without_ai():
+        saved = os.environ.pop("ANTHROPIC_API_KEY", None)
+        try:
+            cfg.vyro.start_url = f"{base}/campaigns"
+            bot.scan(cfg, st)
+        finally:
+            if saved is not None:
+                os.environ["ANTHROPIC_API_KEY"] = saved
+        s = json.loads(st.get("scan_status"))
+        items = json.loads(st.get("vyro_marketplace"))["items"]
+        assert s["ok"] and s["count"] == 3, s
+        by = {i["brand"]: i for i in items}
+        assert by["Kick Streaming"]["url"].endswith("?c=kick-adin"), by
+        assert by["MrBeast"]["locked"] and not by["Flagrant Podcast"]["region_ok"], by
+        return f"{len(items)} campaigns read from the page without Claude"
+
+    tests = [("Vyro campaigns scan without AI", campaigns_scan_without_ai),
+             ("login check: logged out", verify_detects_logged_out),
              ("login check: logged in", verify_detects_logged_in),
              ("leftover Edge on bot profile", leftover_edge_does_not_block),
              ("normal-window login + check", normal_window_login_then_check),

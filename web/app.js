@@ -239,7 +239,10 @@ function activityList(lines) {
   }).join("")}</ul>`;
 }
 async function runNow() { await act(() => api("/api/bot/run-now", { method: "POST" }), "Bot abhi ek round chalayega"); }
-async function scanNow() { await act(() => api("/api/bot/scan-now", { method: "POST" }), "Vyro scan shuru ho raha hai"); }
+async function scanNow() {
+  await act(() => api("/api/bot/scan-now", { method: "POST" }), "Vyro scan shuru ho raha hai");
+  if (location.hash === "#vyro") renderVyro();
+}
 
 // ---------- charts (single series unless noted; hover tooltips everywhere) ----------
 const dayLabel = (d) => new Date(d + "T00:00:00").toLocaleDateString([], { day: "numeric", month: "short" });
@@ -563,7 +566,15 @@ async function renderVyro() {
   const count = (k) => m.items.filter((i) => k === "all" || (k === "available" ? i.state === "available" : k === "mine" ? mine(i) : i.state === k)).length;
   const items = m.items.filter(match);
   const pageOpts = m.pages.map((p) => `<option value="${esc(p)}">${esc(p)}</option>`).join("");
-  $("#tab-vyro").innerHTML = `
+  const sc = m.scan || {};
+  const running = sc.at && sc.count === null && sc.ok && Date.now() / 1000 - sc.at < 600;
+  const scanBanner = !sc.at ? "" : `<div class="card banner ${running ? "info" : sc.ok ? "good" : "critical"}" style="margin-bottom:14px">
+      <b>${running ? "⟳ Scan chal raha hai..." : sc.ok ? "✓ Aakhri scan" : "✕ Campaigns kyun nahi aaye"}</b>
+      <span>${esc(sc.msg || "")}${sc.how ? ` <small class="muted">(${sc.how === "ai" ? "AI se" : "seedha page se"} · ${ago(sc.at)})</small>` : ` <small class="muted">${ago(sc.at)}</small>`}</span>
+      ${!sc.ok && !running ? `<small class="muted" style="display:block;margin-top:6px">Check karo: 1) Settings → Vyro Login ho rakha hai, 2) VPN: Rare Cash VPN on hai, ya bot browser mein VeePN extension connected hai (tab VPN guard OFF), 3) phir yahan 'Vyro abhi scan karo' dabao.</small>` : ""}
+    </div>`;
+  if (running) setTimeout(() => { if (location.hash === "#vyro") renderVyro(); }, 5000);
+  $("#tab-vyro").innerHTML = `${scanBanner}
     <div class="row between" style="margin-bottom:14px">
       <span class="muted">${m.at ? `Vyro pe aakhri scan: <b>${ago(m.at)}</b>` : "Abhi tak scan nahi hua"}${m.next_scan ? ` · agla scan ${until(m.next_scan)}` : ""}</span>
       <button class="primary" onclick="scanNow()">⟳ Vyro abhi scan karo</button>
