@@ -204,7 +204,10 @@ def run(open_app_window) -> int:
                           f"[Peer]\nPublicKey = {c_pub}\nAllowedIPs = 10.66.0.1/32\n\n"
                           f"[TCPServerTunnel]\nListenPort = 8080\nTarget = 127.0.0.1:{FAKE_PORT}\n")
         exe = vpn.ensure_binary()
-        srv_proc = subprocess.Popen([str(exe), "-c", str(server)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        import shutil
+        srv_exe = work / "test-server-wireproxy.exe"
+        shutil.copyfile(exe, srv_exe)
+        srv_proc = subprocess.Popen([str(srv_exe), "-c", str(server)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         try:
             time.sleep(2)
             name = vpn.save_config("e2e-test", f"[Interface]\nPrivateKey = {c_priv}\nAddress = 10.66.0.1/32\n\n"
@@ -219,7 +222,10 @@ def run(open_app_window) -> int:
             except Exception:
                 pass
             blocker.close()
-            assert vpn.tunnel.running(), "client wireproxy not running"
+            if not vpn.tunnel.running():
+                log = (work / "vpn" / "wireproxy.log")
+                tail = log.read_text(errors="replace")[-800:] if log.exists() else "(no log)"
+                raise AssertionError(f"client wireproxy not running; status={vpn.tunnel.status()}; log: {tail}")
             assert os.environ.get("HTTPS_PROXY") == vpn.PROXY_URL, "kill switch env not set"
             body = b""
             for _ in range(10):  # first packets wait for the WireGuard handshake
@@ -247,12 +253,12 @@ def run(open_app_window) -> int:
                               f"[http]\nBindAddress = 127.0.0.1:{vpn.HTTP_PORT}\n")
         orphan = subprocess.Popen([str(exe), "-c", str(orphan_cfg)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         time.sleep(2)
-        srv_proc = subprocess.Popen([str(exe), "-c", str(server)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        srv_proc = subprocess.Popen([str(srv_exe), "-c", str(server)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         try:
             try:
                 vpn.tunnel.start(name)
-            except Exception:
-                pass
+            except Exception as e:
+                print(f"    (second start: {e})", flush=True)
             assert orphan.poll() is not None, "orphan engine was not stopped"
             assert vpn.tunnel.port == vpn.HTTP_PORT, f"expected usual port back, got {vpn.tunnel.port}"
         finally:
