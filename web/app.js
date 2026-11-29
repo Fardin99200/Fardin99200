@@ -697,9 +697,10 @@ async function renderSettings() {
               <b>Kaise:</b> "Vyro Login" dabao → ${s.system_browser === "msedge" ? "Microsoft Edge" : s.system_browser === "chrome" ? "Chrome" : "browser"} ki nayi window khulegi →
               app.vyro.com pe <b>Google se</b> ya <b>email</b> se login karo → login ho jaye to <b>window band karo</b> (ya "✓ Login ho gaya" dabao).
               Rare Cash phir khud check karta hai, upar "✓ logged in" aana chahiye.
-              Email se login kiya aur email mein <b>link</b> aaya, to wo link copy karke neeche paste karo.
+              <b>Email se login</b> kiya aur email mein <b>link</b> aaya: us link pe click mat karo (wo tumhare normal browser mein khulega) — link <b>copy</b> karke isi Edge window ke address bar mein paste karo, ya neeche box mein.
               Login ke baad Vyro mein apne YouTube/Instagram/TikTok accounts bhi connect kar dena.
             </div>
+            ${s.login_check && s.login_check.ok === false && !s.login_check.error ? `<div class="hint">Rare Cash ne check mein ye dekha: <code>${esc(s.login_check.url || "")}</code> · ${esc(s.login_check.title || "")}<br>${esc(s.login_check.seen || "")}</div>` : ""}
             <div class="row" style="flex-wrap:nowrap">
               <input type="url" id="loginLink" placeholder="Email wala login link yahan paste karo (optional)">
               <button type="button" onclick="vyroLogin('bot', $('#loginLink').value)">Link kholo</button>
@@ -873,7 +874,7 @@ async function checkVpn() {
 function loginChip(s) {
   const c = s.login_check || {};
   if (c.ok === true) return chip("good", "✓", `logged in · ${ago(c.at)}`);
-  if (c.ok === false) return chip("critical", "✕", "login nahi hua", c.url || "");
+  if (c.ok === false) return chip("critical", "✕", c.error ? "login nahi hua: " + c.error.slice(0, 60) : "login nahi hua", c.error || c.url || "");
   if (c.ok === null && c.error) return chip("warning", "!", "check fail", c.error);
   return s.vyro_logged_in ? chip("info", "◌", "saved (check karo)") : chip("critical", "✕", "login nahi hua");
 }

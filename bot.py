@@ -382,6 +382,7 @@ def verify_login(cfg: BotConfig, st: State | None = None) -> bool:
             b._settle()
             time.sleep(3)  # single-page apps redirect to /login after loading
             url = b.page.url.lower()
+            title = (b.page.title() or "")[:80]
             text = (b.page.inner_text("body") or "").lower()[:6000]
             email_box = b.page.locator("input[type=email], input[name*=email]").count() > 0
         on_login_page = any(h in url for h in LOGIN_HINTS) or (
@@ -391,7 +392,8 @@ def verify_login(cfg: BotConfig, st: State | None = None) -> bool:
         log.warning(f"Login check failed: {e}")
         st.set("login_check", json.dumps({"ok": None, "at": time.time(), "error": str(e)[:200]}))
         return False
-    st.set("login_check", json.dumps({"ok": ok, "at": time.time(), "url": url[:120]}))
+    st.set("login_check", json.dumps({"ok": ok, "at": time.time(), "url": url[:120], "title": title,
+                                      "seen": " ".join(text.split())[:160]}))
     if ok:
         st.set("login_ok_at", time.time())
         st.set("login_required", "0")
@@ -444,6 +446,13 @@ def login(cfg: BotConfig, st: State | None = None, mode: str = "bot", link: str 
     link:          open this login link (from Vyro's email) directly in the bot's profile.
     """
     st = st or State("bot.db")
+    if vpn_wanted(st) and vpn.tunnel.status()["state"] != "on":
+        # the login window would send everything through a VPN that isn't connected: nothing would load
+        msg = "VPN ON hai par connect nahi hua, isliye login page load nahi hoga. Pehle VPN connect karo ya VPN OFF karo."
+        log.error(msg)
+        status(st, msg)
+        st.set("login_check", json.dumps({"ok": False, "at": time.time(), "error": msg}))
+        return False
     status(st, "Vyro login window khuli hai: login karke window band karo")
     print("Browser mein Vyro pe login karo, phir browser window band kar do.")
     target = link or cfg.vyro.start_url
