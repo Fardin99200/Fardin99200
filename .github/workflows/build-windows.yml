@@ -7,7 +7,7 @@ on:
     paths-ignore: ["**.md"]
 
 permissions:
-  contents: read
+  contents: write   # publish RareCash-Setup.exe to the "rarecash-latest" release
 
 jobs:
   build:
@@ -88,3 +88,19 @@ jobs:
           path: dist_installer/RareCash-Setup.exe
           compression-level: 0
           retention-days: 30
+
+      - name: Publish direct download link (GitHub Release "rarecash-latest")
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $notes = "Rare Cash installer (build 1.0.${{ github.run_number }}, commit ${{ github.sha }}). Download RareCash-Setup.exe, double-click, Next -> Install. Windows SmartScreen: More info -> Run anyway."
+          gh release view rarecash-latest *> $null
+          if ($LASTEXITCODE -ne 0) {
+            gh release create rarecash-latest --title "Rare Cash (latest)" --notes "$notes" --prerelease --target "${{ github.sha }}"
+          } else {
+            gh release edit rarecash-latest --notes "$notes"
+          }
+          gh release upload rarecash-latest dist_installer/RareCash-Setup.exe --clobber
+          if ($LASTEXITCODE -ne 0) { throw "upload failed" }
+          echo "Download: https://github.com/${{ github.repository }}/releases/download/rarecash-latest/RareCash-Setup.exe"

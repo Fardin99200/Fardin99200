@@ -70,8 +70,8 @@ Dhyan rakho:
 
 ## 1. Install (Windows): RareCash-Setup.exe
 
-1. GitHub pe login karke: repo → **Actions** → "Build RareCash.exe (Windows)" → sabse upar wala ✅ run →
-   neeche **Artifacts → RareCash-Setup** download karo. GitHub isko zip mein deta hai: zip kholo, andar `RareCash-Setup.exe` hai.
+1. **Download (bina login):** https://github.com/Fardin99200/Fardin99200/releases/download/rarecash-latest/RareCash-Setup.exe
+   (har naye build pe yahi link latest installer deta hai)
 2. **`RareCash-Setup.exe` double-click** → Next → Install → Finish. Admin password nahi chahiye.
    Windows "protected your PC" bole to **More info → Run anyway** (installer pe signature nahi hai isliye).
 3. Desktop pe **Rare Cash** icon se kholo. Browser mein dashboard khulega. Kaali window khuli rakho.
