@@ -40,6 +40,8 @@ Koi VPN app install nahi karna, admin permission nahi chahiye, aur baaki PC (Chr
 Ye open-source [wireproxy](https://github.com/windtf/wireproxy) (WireGuard) use karta hai.
 Pehli baar Connect karne pe Rare Cash iska ~5 MB engine GitHub se khud download karta hai.
 
+**Free mein apna US VPN banana hai?** Guide: [`vpn-server/ORACLE-FREE-VPN.md`](vpn-server/ORACLE-FREE-VPN.md) (Oracle Cloud Free Tier + ek command).
+
 **Ek cheez chahiye: VPN server ki WireGuard config (`.conf` file).** VPN server kisi provider ka hi hota hai, Rare Cash khud server nahi deta:
 - **Proton VPN** (free plan bhi hai): account → Downloads → WireGuard configuration → platform chuno → server (US/UK) → Create → `.conf` download
 - **Surfshark / NordVPN / Mullvad / PIA** (paid): sab "manual setup → WireGuard" mein `.conf` dete hain

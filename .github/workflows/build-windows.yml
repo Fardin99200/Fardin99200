@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
   push:
     branches: ["claude/**", "main", "master"]
-    paths-ignore: ["**.md"]
+    paths-ignore: ["**.md", "vpn-server/**"]
 
 permissions:
   contents: write   # publish RareCash-Setup.exe to the "rarecash-latest" release
