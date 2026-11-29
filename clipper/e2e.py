@@ -210,16 +210,21 @@ def run(open_app_window) -> int:
             name = vpn.save_config("e2e-test", f"[Interface]\nPrivateKey = {c_priv}\nAddress = 10.66.0.1/32\n\n"
                                                f"[Peer]\nPublicKey = {s_pub}\nEndpoint = 127.0.0.1:51821\n"
                                                f"AllowedIPs = 10.66.0.0/24\nPersistentKeepalive = 5\n")
+            # an old engine/other program already holding the usual port must not break the VPN
+            blocker = socket.socket()
+            blocker.bind(("127.0.0.1", vpn.HTTP_PORT))
+            blocker.listen(1)
             try:
                 vpn.tunnel.start(name)  # its internet check fails here (test server has no internet): fine
             except Exception:
                 pass
+            blocker.close()
             assert vpn.tunnel.running(), "client wireproxy not running"
             assert os.environ.get("HTTPS_PROXY") == vpn.PROXY_URL, "kill switch env not set"
             body = b""
             for _ in range(10):  # first packets wait for the WireGuard handshake
                 try:
-                    with socket.create_connection(("127.0.0.1", vpn.HTTP_PORT), timeout=10) as sk:
+                    with socket.create_connection(("127.0.0.1", vpn.tunnel.port), timeout=10) as sk:
                         sk.sendall(b"CONNECT 10.66.0.2:8080 HTTP/1.1\r\nHost: 10.66.0.2:8080\r\n\r\n")
                         if b" 200" not in sk.recv(1024).split(b"\r\n")[0]:
                             raise OSError("CONNECT refused")
@@ -235,7 +240,28 @@ def run(open_app_window) -> int:
             vpn.tunnel.stop()
             srv_proc.kill()
         assert os.environ.get("RARECASH_PROXY") is None, "proxy env not restored after VPN OFF"
-        return "page fetched through a real WireGuard tunnel; VPN OFF restored the network"
+
+        # an engine left running by an earlier (force-closed) Rare Cash on the usual port gets cleaned up
+        orphan_cfg = work / "orphan.conf"
+        orphan_cfg.write_text(f"WGConfig = {(work / 'vpn' / 'configs' / (name + '.conf')).resolve()}\n\n"
+                              f"[http]\nBindAddress = 127.0.0.1:{vpn.HTTP_PORT}\n")
+        orphan = subprocess.Popen([str(exe), "-c", str(orphan_cfg)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        time.sleep(2)
+        srv_proc = subprocess.Popen([str(exe), "-c", str(server)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        try:
+            try:
+                vpn.tunnel.start(name)
+            except Exception:
+                pass
+            assert orphan.poll() is not None, "orphan engine was not stopped"
+            assert vpn.tunnel.port == vpn.HTTP_PORT, f"expected usual port back, got {vpn.tunnel.port}"
+        finally:
+            vpn.tunnel.stop()
+            srv_proc.kill()
+            if orphan.poll() is None:
+                orphan.kill()
+        return (f"port {vpn.HTTP_PORT} was busy -> used {vpn.tunnel.port}; page fetched through a real WireGuard tunnel;"
+                " VPN OFF restored the network; leftover engine on the usual port was cleaned up")
 
     tests = [("login check: logged out", verify_detects_logged_out),
              ("login check: logged in", verify_detects_logged_in),
