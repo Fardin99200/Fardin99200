@@ -48,10 +48,15 @@ jobs:
           tar -xzf wp.tar.gz -C bundle/vpn_bin
           Get-ChildItem bundle/vpn_bin
 
+      - name: Write version.json
+        shell: pwsh
+        run: |
+          Set-Content -Path version.json -Encoding ascii -Value ('{"build": ${{ github.run_number }}, "sha": "${{ github.sha }}"}')
+
       - name: Build RareCash.exe
         run: >
           pyinstaller rarecash.py --name RareCash --onedir --console --noconfirm
-          --add-data "web;web" --add-data "bot.example.yaml;." --add-data ".env.example;."
+          --add-data "web;web" --add-data "version.json;." --add-data "bot.example.yaml;." --add-data ".env.example;."
           --add-data "bundle/ffmpeg;ffmpeg" --add-data "bundle/vpn_bin;vpn_bin"
           --hidden-import bot --collect-submodules clipper --hidden-import pystray._win32 --collect-submodules pystray
           --collect-all faster_whisper --collect-all ctranslate2 --collect-all onnxruntime
@@ -81,6 +86,14 @@ jobs:
           if (-not (Test-Path $exe)) { throw "not installed at $exe" }
           & $exe --selftest
           if ($LASTEXITCODE -ne 0) { throw "installed self-test failed" }
+
+      - name: End-to-end test on Windows (Edge login flow, leftover Edge, app window, tray, VPN tunnel)
+        shell: pwsh
+        timeout-minutes: 10
+        run: |
+          $exe = "$env:LOCALAPPDATA\RareCash\RareCash.exe"
+          & $exe --e2e
+          if ($LASTEXITCODE -ne 0) { throw "end-to-end test failed: not publishing this build" }
 
       - uses: actions/upload-artifact@v4
         with:

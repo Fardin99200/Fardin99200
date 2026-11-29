@@ -851,7 +851,9 @@ async function renderSettings() {
           <h2>Bot</h2>
           <label class="field"><span>Round har kitne minute</span><input type="number" min="1" name="loop_minutes" value="${s.loop_minutes}"></label>
           <label class="check"><input type="checkbox" id="autoStart"> PC on hote hi Rare Cash apne aap chalu ho (Windows)</label>
-          <button type="button" class="danger" style="margin-bottom:12px" onclick="quitApp()">⏻ Rare Cash band karo</button>
+          <div class="hint" id="versionLine" style="margin-bottom:8px">Version: …</div>
+          <div class="row" style="margin-bottom:12px"><button type="button" onclick="checkUpdate(true).then(u => u && toast(u.available ? 'Naya version available: upar Update dabao' : 'Aap latest version pe ho'))">⟳ Update check karo</button>
+            <button type="button" class="danger" onclick="quitApp()">⏻ Rare Cash band karo</button></div>
           <label class="check"><input type="checkbox" id="darkTheme" ${localStorage.theme === "dark" ? "checked" : ""}> Dark theme</label>
         </div>
       </div>
@@ -942,6 +944,7 @@ async function renderSettings() {
       </div>
       <div><button class="primary" type="submit">Save settings</button></div>
     </form>`;
+  checkUpdate();
   api("/api/autostart").then((a) => {
     const box = $("#autoStart"); if (!box) return;
     box.checked = a.enabled; box.disabled = !a.supported;
@@ -995,6 +998,26 @@ async function quitApp() {
   await act(() => api("/api/quit", { method: "POST" }));
   setTimeout(() => { document.body.innerHTML = '<div class="empty" style="margin-top:20vh"><b>Rare Cash band ho gaya</b>Dobara kholne ke liye Desktop pe Rare Cash icon dabao.</div>'; }, 800);
 }
+async function checkUpdate(force = false) {
+  try {
+    const u = await api("/api/update" + (force ? "?force=1" : ""));
+    STATE.update = u;
+    const b = $("#updateBtn");
+    if (u.state === "downloading" || u.state === "installing") { b.style.display = ""; $("#updateLabel").textContent = "Update ho raha hai…"; }
+    else if (u.available) { b.style.display = ""; $("#updateLabel").textContent = `Update (build ${u.latest})`; }
+    else b.style.display = "none";
+    const v = $("#versionLine");
+    if (v) v.innerHTML = `Version: <b>build ${u.current || "dev"}</b>${u.latest ? ` · latest: build ${u.latest}` : ""}${u.available ? " · " + chip("info", "⬆", "naya version hai") : u.latest ? " · " + chip("good", "✓", "latest") : ""}${u.error ? " · " + esc(u.error) : ""}`;
+    return u;
+  } catch (e) { return null; }
+}
+async function doUpdate() {
+  const u = STATE.update || (await checkUpdate(true));
+  if (!u || !u.available) return toast(u && u.can_update === false ? "Auto-update sirf installed app mein chalta hai" : "Aap latest version pe ho");
+  if (!confirm(`Naya version (build ${u.latest}) install karna hai? Rare Cash 1-3 minute ke liye band hoke khud dobara khulega. Settings aur data safe rahenge.`)) return;
+  await act(() => api("/api/update", { method: "POST" }));
+  $("#updateLabel").textContent = "Update ho raha hai…";
+}
 async function tgTest() { await act(() => api("/api/telegram/test", { method: "POST" })); }
 async function tgUse() { await act(() => api("/api/telegram/use-pending", { method: "POST" })); renderSettings(); }
 async function vyroLoginDone() { await act(() => api("/api/vyro/login-done", { method: "POST" })); setTimeout(renderSettings, 20000); }
@@ -1019,6 +1042,8 @@ function route() {
 window.addEventListener("hashchange", route);
 setInterval(() => { if (STATE.tab !== "dashboard") refreshTop(); }, 8000);
 setInterval(refreshVpn, 60000);
+setTimeout(() => checkUpdate(), 3000);
+setInterval(() => checkUpdate(), 30 * 60000);
 setTimeout(refreshVpn, 800);
 refreshTop();
 route();

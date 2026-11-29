@@ -63,6 +63,12 @@ from clipper.state import State
 
 ROOT = APP_DIR
 ENV_FILE = APP_DIR / ".env"
+try:  # written into the exe by the build: {"build": N, "sha": "..."}
+    APP_VERSION = json.loads((RES_DIR / "version.json").read_text(encoding="utf-8"))
+except Exception:
+    APP_VERSION = {"build": 0, "sha": "dev"}
+RELEASE_API = "https://api.github.com/repos/Fardin99200/Fardin99200/releases/tags/rarecash-latest"
+RELEASE_FILE = "https://github.com/Fardin99200/Fardin99200/releases/download/rarecash-latest/RareCash-Setup.exe"
 WEB = RES_DIR / "web"
 DEFAULT_CPM = 3.0
 SERVER_HOST, SERVER_PORT = "127.0.0.1", 8000  # $ per 1000 views when a campaign's rate is unknown
@@ -1277,6 +1283,66 @@ def start_tray(url: str) -> None:
     threading.Thread(target=icon.run, daemon=True, name="rarecash-tray").start()
 
 
+_update_cache: dict = {"at": 0.0, "data": None}
+
+
+def latest_release(force: bool = False) -> dict:
+    import re as _re
+    import requests
+    if not force and _update_cache["data"] and time.time() - _update_cache["at"] < 3600:
+        return _update_cache["data"]
+    r = requests.get(RELEASE_API, timeout=15, headers={"Accept": "application/vnd.github+json"})
+    r.raise_for_status()
+    body = r.json().get("body") or ""
+    m = _re.search(r"build 1\.0\.(\d+)", body)
+    data = {"build": int(m.group(1)) if m else 0, "notes": body[:300]}
+    _update_cache.update(at=time.time(), data=data)
+    return data
+
+
+@app.get("/api/update")
+def update_check(force: bool = False):
+    can = getattr(sys, "frozen", False) and sys.platform == "win32"
+    out = {"current": APP_VERSION.get("build", 0), "can_update": can, "state": db().get("update_state", "")}
+    try:
+        rel = latest_release(force)
+        out.update(latest=rel["build"], available=can and rel["build"] > out["current"])
+    except Exception as e:
+        out.update(latest=None, available=False, error=f"Update check nahi hua: {type(e).__name__}")
+    return out
+
+
+@app.post("/api/update")
+def update_install():
+    """Download the newest installer, run it silently, and let it restart Rare Cash. Settings and data stay."""
+    if not (getattr(sys, "frozen", False) and sys.platform == "win32"):
+        raise HTTPException(400, "Auto-update sirf installed Windows app mein chalta hai")
+
+    def run():
+        import requests
+        st = State("bot.db")
+        try:
+            st.set("update_state", "downloading")
+            dest = Path(os.environ.get("TEMP", str(APP_DIR))) / "RareCash-Setup-update.exe"
+            with requests.get(RELEASE_FILE, stream=True, timeout=60) as r:
+                r.raise_for_status()
+                with open(dest, "wb") as f:
+                    for chunk in r.iter_content(1024 * 1024):
+                        f.write(chunk)
+            st.set("update_state", "installing")
+            flags = getattr(subprocess, "DETACHED_PROCESS", 0) | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
+            subprocess.Popen([str(dest), "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/CLOSEAPPLICATIONS",
+                              "/LAUNCH=1"], creationflags=flags, close_fds=True)
+            time.sleep(2)
+            st.set("update_state", "")
+            quit_app()  # free the files; the installer starts the new version when it is done
+        except Exception as e:
+            st.set("update_state", f"error: {e}"[:200])
+
+    threading.Thread(target=run, daemon=True).start()
+    return {"ok": True, "message": "Naya version download ho raha hai. Install hoke Rare Cash khud dobara khulega (1-3 minute)."}
+
+
 @app.post("/api/quit")
 def api_quit():
     threading.Timer(0.5, quit_app).start()
@@ -1293,9 +1359,13 @@ def main() -> None:
     ap.add_argument("--no-browser", action="store_true", help="start in the background (tray only)")
     ap.add_argument("--show-console", action="store_true", help="keep the log window visible")
     ap.add_argument("--selftest", action="store_true", help="check that every part works, then exit")
+    ap.add_argument("--e2e", action="store_true", help="Windows end-to-end checks (used by the build)")
     args = ap.parse_args()
     if args.selftest:
         sys.exit(selftest())
+    if args.e2e:
+        from clipper import e2e
+        sys.exit(e2e.run(open_app_window))
     global SERVER_HOST, SERVER_PORT
     c = cfg()
     SERVER_PORT = args.port or c.remote.port

@@ -38,3 +38,11 @@ Name: "{userdesktop}\Rare Cash"; Filename: "{app}\RareCash.exe"; WorkingDir: "{a
 
 [Run]
 Filename: "{app}\RareCash.exe"; Description: "Rare Cash abhi kholo"; WorkingDir: "{app}"; Flags: nowait postinstall skipifsilent
+; auto-update from inside Rare Cash runs the installer silently with /LAUNCH=1: start the new version afterwards
+Filename: "{app}\RareCash.exe"; WorkingDir: "{app}"; Flags: nowait; Check: LaunchAfterUpdate
+
+[Code]
+function LaunchAfterUpdate: Boolean;
+begin
+  Result := WizardSilent and (ExpandConstant('{param:LAUNCH|0}') = '1');
+end;
