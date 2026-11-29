@@ -85,7 +85,7 @@ function vyroChip(posts) {
 }
 
 // ------------------------------------------------------------------ top bar
-const TAB_TITLES = { pages: "Pages", add: "Add Video", campaigns: "Campaigns", clips: "Clips", schedule: "Schedule", earnings: "Earnings", logs: "Logs", settings: "Settings" };
+const TAB_TITLES = { pages: "Pages", add: "Add Video", campaigns: "Campaigns", vyro: "Vyro Campaigns", mycampaigns: "Mere Campaigns", clips: "Clips", schedule: "Schedule", earnings: "Earnings", logs: "Logs", settings: "Settings" };
 function greeting() {
   const h = new Date().getHours();
   return h < 12 ? "Good Morning" : h < 17 ? "Good Afternoon" : "Good Evening";
@@ -176,7 +176,7 @@ function renderDashboard(o) {
         <div class="meta-line"><span>Aaj ${fmt(o.posted_today)} / ${fmt(o.capacity_today)} posts</span><span>${fmt(o.posted)} total</span></div>
       </div>
       <div class="card c4">
-        <div class="card-head"><h2>Campaigns</h2><a href="#campaigns" class="pill">Sab dekho</a></div>
+        <div class="card-head"><h2>Campaigns</h2><a href="#mycampaigns" class="pill">Mere campaigns</a></div>
         <div class="big">${fmt(o.campaigns_active)}<small>active</small></div>
         ${ticks(o.submitted, Math.max(o.posted, 1))}
         <div class="meta-line"><span>Vyro submitted ${fmt(o.submitted)} / ${fmt(o.posted)}</span><span>${fmt(o.campaigns_total)} total</span></div>
@@ -550,6 +550,108 @@ async function renderCampaigns() {
 }
 async function setCamp(id, status) { await act(() => api(`/api/campaigns/${id}/status`, { method: "POST", body: { status } }), "Updated"); renderCampaigns(); }
 
+// ------------------------------------------------------------------ Vyro campaigns (marketplace)
+const MKT_STATE = {
+  available: ["info", "●", "Available"], pending: ["warning", "◌", "Join ho raha hai"], ready: ["good", "▶", "Kaam chal raha"],
+  done: ["good", "✓", "Clips ban gaye"], skipped: ["", "–", "Skipped"], failed: ["critical", "✕", "Failed"],
+};
+async function renderVyro() {
+  const m = await api("/api/marketplace");
+  const f = STATE.mktFilter || "all";
+  const mine = (i) => ["pending", "ready", "done"].includes(i.state);
+  const match = (i) => f === "all" || (f === "available" ? i.state === "available" : f === "mine" ? mine(i) : i.state === f);
+  const count = (k) => m.items.filter((i) => k === "all" || (k === "available" ? i.state === "available" : k === "mine" ? mine(i) : i.state === k)).length;
+  const items = m.items.filter(match);
+  const pageOpts = m.pages.map((p) => `<option value="${esc(p)}">${esc(p)}</option>`).join("");
+  $("#tab-vyro").innerHTML = `
+    <div class="row between" style="margin-bottom:14px">
+      <span class="muted">${m.at ? `Vyro pe aakhri scan: <b>${ago(m.at)}</b>` : "Abhi tak scan nahi hua"}${m.next_scan ? ` · agla scan ${until(m.next_scan)}` : ""}</span>
+      <button class="primary" onclick="scanNow()">⟳ Vyro abhi scan karo</button>
+    </div>
+    <div class="filters">${[["all", "Sab"], ["available", "Available"], ["mine", "Mere"], ["skipped", "Skipped"]]
+      .map(([k, l]) => `<button class="small ${f === k ? "on" : ""}" onclick="STATE.mktFilter='${k}';renderVyro()">${l} (${count(k)})</button>`).join("")}</div>
+    ${items.length ? `<div class="grid cards">${items.map((i) => {
+      const [lvl, ic, label] = MKT_STATE[i.state] || ["", "•", i.state];
+      return `<div class="card camp-card">
+        <div class="row between" style="align-items:flex-start;flex-wrap:nowrap">
+          <h3 class="camp-title">${esc(i.title)}</h3>${chip(lvl, ic, label)}
+        </div>
+        <div class="row" style="gap:6px;margin:8px 0">
+          ${i.pay_rate || i.cpm ? `<span class="chip good">${esc(payLabel(i.pay_rate, i.cpm))}</span>` : ""}
+          ${(i.platforms || []).map((p) => `<span class="chip">${esc(p)}</span>`).join("")}
+        </div>
+        <p class="camp-sum">${esc(i.summary || "")}</p>
+        ${i.page ? `<small>Page: <b>${esc(i.page)}</b></small>` : ""}${i.reason ? `<small class="muted"> · ${esc(i.reason)}</small>` : ""}
+        <div class="row" style="margin-top:auto;padding-top:12px">
+          ${i.state === "available" || i.state === "skipped" ? `<select class="pagesel"><option value="">Auto page</option>${pageOpts}</select>
+            <button class="small primary" onclick="takeCampaign('${esc(i.url)}', this)">＋ Le lo</button>` : ""}
+          ${i.id && mine(i) ? `<button class="small" onclick="openCampaign(${i.id})">Detail</button>` : ""}
+          ${i.id && ["pending", "ready"].includes(i.state) ? `<button class="small" onclick="setCamp(${i.id},'skipped');setTimeout(renderVyro,400)">Skip</button>` : ""}
+          <span class="spacer"></span><a href="${esc(i.url)}" target="_blank" rel="noopener" class="small">Vyro pe ↗</a>
+        </div></div>`;
+    }).join("")}</div>`
+      : `<div class="card empty"><b>${m.items.length ? "Is filter mein kuch nahi" : "Abhi koi campaign nahi dikha"}</b>${m.items.length ? "" : "Vyro login karke 'Vyro abhi scan karo' dabao. Bot har kuch ghante mein khud bhi scan karta hai."}</div>`}`;
+}
+function payLabel(rate, cpm) {
+  const t = (rate || (cpm ? `${cpm}/1K views` : "")).trim();
+  return t.includes("$") ? t : "$" + t;
+}
+async function takeCampaign(url, btn) {
+  const sel = btn.parentElement.querySelector(".pagesel");
+  await act(() => api("/api/campaigns", { method: "POST", body: { url, page: sel ? sel.value : "" } }), "Campaign le liya: bot join karke clips banayega");
+  renderVyro();
+}
+
+// ------------------------------------------------------------------ my campaigns
+async function renderMyCampaigns() {
+  const d = await api("/api/my-campaigns");
+  const t = d.totals;
+  const stat = (label, value, sub = "") => `<div class="card stat"><div class="label">${label}</div><div class="value">${value}</div><div class="sub">${sub}</div></div>`;
+  $("#tab-mycampaigns").innerHTML = `
+    <div class="row between" style="margin-bottom:14px"><span></span><a href="#vyro"><button class="primary">＋ Vyro se naya campaign</button></a></div>
+    <div class="grid stats">
+      ${stat("Active campaigns", fmt(t.active), `${fmt(d.campaigns.length)} total`)}
+      ${stat("Clips bane", fmt(t.clips))}
+      ${stat("Posts", fmt(t.posts), `${fmt(t.submitted)} Vyro pe submit`)}
+      ${stat("Views", fmt(t.views))}
+      ${stat("Kamai (andaza)", money(t.est_earned), "views × CPM")}
+      ${stat("Vyro asli kamai", money(t.vyro_earned), "Earnings sync se")}
+    </div>
+    ${d.campaigns.length ? `<div class="card table-wrap"><table>
+      <thead><tr><th>Campaign</th><th>Page</th><th>Status</th><th class="num">Clips</th><th>Posts</th><th class="num">Views</th><th class="num">Andaza $</th><th class="num">Vyro $</th><th>Last post</th><th></th></tr></thead>
+      <tbody>${d.campaigns.map((c) => {
+        const [lvl, ic, label] = CAMP_STATUS[c.status] || ["", "•", c.status];
+        const pfs = Object.entries(c.by_platform).map(([k, n]) => `<span class="chip">${pf(k, "short")} ${n}</span>`).join(" ") || "–";
+        return `<tr style="cursor:pointer" onclick="openCampaign(${c.id})">
+          <td><div class="ellipsis"><b>${esc(c.title)}</b></div><small>${c.manual ? "Tumhari video" : esc(c.pay || (c.platforms || []).join(", "))}</small></td>
+          <td>${esc(c.page)}</td><td>${chip(lvl, ic, label)}</td><td class="num">${fmt(c.clips)}</td><td>${pfs}</td>
+          <td class="num">${fmt(c.views)}</td><td class="num">${money(c.est_earned)}</td><td class="num">${c.vyro_earned ? money(c.vyro_earned) : "–"}</td>
+          <td>${c.last_post ? ago(c.last_post) : "–"}</td><td><button class="small">Detail</button></td></tr>`;
+      }).join("")}</tbody></table></div>`
+      : `<div class="card empty"><b>Abhi koi campaign nahi</b>Vyro Campaigns page se "Le lo" dabao, ya bot ko khud chunne do.</div>`}`;
+}
+async function openCampaign(id) {
+  const c = await api(`/api/campaign/${id}`);
+  const s = c.stats;
+  openModal(`
+    <h2>${esc(c.title)}</h2>
+    <div class="row" style="gap:6px;margin-bottom:12px">${chip(...(CAMP_STATUS[c.status] || ["", "•", c.status]))}<span class="chip">Page: ${esc(c.page)}</span>
+      ${c.pay ? `<span class="chip good">${esc(payLabel(c.pay))}</span>` : ""}${(c.platforms || []).map((p) => `<span class="chip">${esc(p)}</span>`).join("")}
+      ${c.manual ? "" : `<a href="${esc(c.url)}" target="_blank" rel="noopener" class="chip info">Vyro pe kholo ↗</a>`}</div>
+    <div class="kv" style="margin-bottom:14px"><span>Clips</span><b>${fmt(s.clips)}</b><span>Posts</span><b>${fmt(s.posts)}</b><span>Vyro submitted</span><b>${fmt(s.submitted)}</b>
+      <span>Views</span><b>${fmt(s.views)}</b><span>Kamai (andaza)</span><b>${money(s.est_earned)}</b><span>Vyro asli</span><b>${s.vyro_earned ? money(s.vyro_earned) : "–"}</b></div>
+    ${c.rules ? `<details style="margin-bottom:10px"><summary><b>Campaign rules</b></summary><pre style="white-space:pre-wrap;font:13px/1.5 inherit">${esc(c.rules)}</pre>${c.required_caption ? `<p><b>Zaroori caption:</b> ${esc(c.required_caption)}</p>` : ""}</details>` : ""}
+    <h2 style="margin:6px 0 8px">Clips aur posts</h2>
+    ${c.clips.length ? c.clips.map((k) => `<div class="server">
+        <span class="flag">🔥${k.score}</span>
+        <div class="info"><b>${esc(k.title)}</b>
+          <div class="row" style="gap:5px;margin-top:4px">${k.posts.length ? k.posts.map((p) => p.status === "posted"
+            ? `<a href="${esc(p.url)}" target="_blank" rel="noopener">${chip("good", "✓", `${pf(p.platform, "short")} ${fmt(p.views)} views`)}</a>${p.vyro === "submitted" ? chip("good", "✓", "Vyro" + (p.vyro_earned ? " " + money(p.vyro_earned) : "")) : p.vyro === "failed" ? chip("serious", "!", "Vyro retry") : p.vyro === "not_needed" ? "" : chip("warning", "◌", "Vyro pending")}`
+            : chip("critical", "✕", `${pf(p.platform, "short")} failed`, p.error || "")).join("") : chip("", "◌", "post queue mein")}</div></div></div>`).join("")
+      : `<div class="empty">Abhi clips nahi bane${c.materials.length ? ` (${c.materials.length} videos milke clip honi hain)` : ""}</div>`}
+    ${c.materials.length ? `<details style="margin-top:10px"><summary class="muted">Source videos (${c.materials.length})</summary>${c.materials.map((u) => `<div class="ellipsis" style="max-width:100%"><a href="${esc(u)}" target="_blank" rel="noopener">${esc(u)}</a></div>`).join("")}</details>` : ""}`);
+}
+
 // ------------------------------------------------------------------ clips
 async function renderClips() {
   if (!STATE.pages.length) STATE.pages = await api("/api/pages");
@@ -896,8 +998,8 @@ async function vyroLoginDone() { await act(() => api("/api/vyro/login-done", { m
 async function vyroCheck() { await act(() => api("/api/vyro/check", { method: "POST" })); setTimeout(renderSettings, 20000); }
 
 // ------------------------------------------------------------------ router
-const RENDER = { dashboard: () => refreshTop(), pages: renderPages, add: renderAdd, campaigns: renderCampaigns, clips: renderClips, schedule: renderSchedule, earnings: renderEarnings, logs: renderLogs, settings: renderSettings };
-const AUTO_REFRESH = { dashboard: 5000, schedule: 30000, logs: 5000, pages: 15000 };
+const RENDER = { dashboard: () => refreshTop(), pages: renderPages, add: renderAdd, campaigns: renderCampaigns, vyro: renderVyro, mycampaigns: renderMyCampaigns, clips: renderClips, schedule: renderSchedule, earnings: renderEarnings, logs: renderLogs, settings: renderSettings };
+const AUTO_REFRESH = { dashboard: 5000, schedule: 30000, logs: 5000, pages: 15000, mycampaigns: 30000, vyro: 60000 };
 
 function route() {
   closeModal();

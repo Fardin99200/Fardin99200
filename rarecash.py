@@ -697,6 +697,93 @@ def pages_youtube_connect(name: str):
 
 # ------------------------------------------------------------------ campaigns & videos
 
+@app.get("/api/marketplace")
+def marketplace():
+    """Everything the last Vyro scan saw, with what Rare Cash did with each campaign."""
+    st = db()
+    snap = json.loads(st.get("vyro_marketplace", "{}") or "{}")
+    known = {r["url"]: r for r in st.db.execute("SELECT rowid, * FROM campaigns")}
+    items = []
+    for c in snap.get("items", []):
+        r = known.get(c.get("url", ""))
+        data = json.loads(r["data"]) if r else {}
+        items.append({**c, "id": r["rowid"] if r else None,
+                      "state": (r["status"] if r else "available"), "page": (r["page"] if r else ""),
+                      "reason": data.get("skip_reason", ""), "cpm": data.get("cpm_usd", c.get("cpm_usd"))})
+    # campaigns added by hand that the scan didn't list
+    seen = {i.get("url") for i in items}
+    for url, r in known.items():
+        if url not in seen and not bot.is_manual(url):
+            data = json.loads(r["data"] or "{}")
+            items.append({"title": r["title"] or url, "url": url, "pay_rate": data.get("pay_rate", ""),
+                          "platforms": data.get("platforms", []), "summary": (data.get("rules") or "")[:200],
+                          "id": r["rowid"], "state": r["status"], "page": r["page"],
+                          "reason": data.get("skip_reason", ""), "cpm": data.get("cpm_usd")})
+    c = cfg()
+    return {"at": snap.get("at"), "next_scan": (float(st.get("last_scan", "0")) + c.vyro.scan_every_hours * 3600)
+            if st.get("last_scan") else None, "items": items, "pages": [p.name for p in c.pages if p.enabled]}
+
+
+def campaign_stats(st: State, url: str) -> dict:
+    clips = st.db.execute("SELECT COUNT(*) FROM clips WHERE campaign_url=?", (url,)).fetchone()[0]
+    rows = st.db.execute("""SELECT p.* FROM posts p JOIN clips c ON c.id=p.clip_id
+                            WHERE c.campaign_url=? AND p.status='posted'""", (url,)).fetchall()
+    cpm = campaign_cpm(st, url)
+    by_pf: dict[str, int] = {}
+    for r in rows:
+        by_pf[r["platform"]] = by_pf.get(r["platform"], 0) + 1
+    views = sum(r["views"] or 0 for r in rows)
+    return {
+        "clips": clips, "posts": len(rows), "by_platform": by_pf, "views": views,
+        "est_earned": round(views / 1000 * cpm, 2),
+        "vyro_earned": round(sum(r["vyro_earned"] or 0 for r in rows), 2),
+        "submitted": sum(1 for r in rows if r["vyro_status"] == "submitted"),
+        "last_post": max((ts(r["posted_at"]) or 0 for r in rows), default=None) or None,
+    }
+
+
+@app.get("/api/my-campaigns")
+def my_campaigns():
+    st = db()
+    out = []
+    for r in st.db.execute("SELECT rowid, * FROM campaigns WHERE page!='' AND status IN ('pending','ready','done','failed') "
+                           "ORDER BY updated_at DESC"):
+        data = json.loads(r["data"] or "{}")
+        out.append({"id": r["rowid"], "url": r["url"], "title": r["title"] or data.get("title") or r["url"],
+                    "page": r["page"], "status": r["status"], "manual": bot.is_manual(r["url"]),
+                    "pay": data.get("pay_rate", ""), "platforms": data.get("platforms", []),
+                    "materials": len(data.get("material_links", [])), "updated": ts(r["updated_at"]),
+                    **campaign_stats(st, r["url"])})
+    totals = {k: sum(c[k] for c in out) for k in ("clips", "posts", "views", "submitted")}
+    totals.update(est_earned=round(sum(c["est_earned"] for c in out), 2),
+                  vyro_earned=round(sum(c["vyro_earned"] for c in out), 2),
+                  active=sum(1 for c in out if c["status"] in ("pending", "ready")))
+    return {"campaigns": out, "totals": totals}
+
+
+@app.get("/api/campaign/{rowid}")
+def campaign_detail(rowid: int):
+    st = db()
+    r = st.db.execute("SELECT rowid, * FROM campaigns WHERE rowid=?", (rowid,)).fetchone()
+    if not r:
+        raise HTTPException(404)
+    data = json.loads(r["data"] or "{}")
+    clips = []
+    for c in st.db.execute("SELECT * FROM clips WHERE campaign_url=? ORDER BY virality DESC", (r["url"],)):
+        meta = json.loads(c["meta"])
+        posts = [{"platform": p["platform"], "status": p["status"], "url": p["url"], "views": p["views"],
+                  "vyro": p["vyro_status"], "vyro_earned": p["vyro_earned"], "vyro_state": p["vyro_state"],
+                  "error": p["error"], "at": ts(p["posted_at"])}
+                 for p in st.db.execute("SELECT * FROM posts WHERE clip_id=?", (c["id"],))]
+        clips.append({"id": c["id"], "title": meta.get("title", ""), "score": c["virality"], "status": c["status"],
+                      "posts": posts})
+    return {"id": r["rowid"], "url": r["url"], "title": r["title"] or data.get("title") or r["url"],
+            "page": r["page"], "status": r["status"], "manual": bot.is_manual(r["url"]),
+            "pay": data.get("pay_rate", ""), "platforms": data.get("platforms", []), "rules": data.get("rules", ""),
+            "required_caption": data.get("required_caption", ""), "materials": data.get("material_links", []),
+            "stats": campaign_stats(st, r["url"]), "clips": clips}
+
+
 @app.get("/api/campaigns")
 def campaigns_list():
     st = db()

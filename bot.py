@@ -101,6 +101,7 @@ def scan(cfg: BotConfig, st: State) -> None:
             return
         found = vyro.scan_campaigns(b, active)
         log.info(f"  {len(found)} campaigns on Vyro")
+        st.set("vyro_marketplace", json.dumps({"at": time.time(), "items": found}, ensure_ascii=False))
         new = [c for c in found if c.get("url") and not st.campaign_known(c["url"])]
         if not new:
             return
