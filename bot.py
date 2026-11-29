@@ -394,7 +394,10 @@ def verify_login(cfg: BotConfig, st: State | None = None) -> bool:
         ok = not on_login_page
     except Exception as e:
         log.warning(f"Login check failed: {e}")
-        st.set("login_check", json.dumps({"ok": None, "at": time.time(), "error": str(e)[:200]}))
+        msg = str(e)
+        if "asyncio loop" in msg or "in use" in msg.lower() or "Target page, context or browser has been closed" in msg:
+            msg = "Browser abhi busy tha (login window band nahi hui thi). Rare Cash restart karke dobara 'Check karo' dabao."
+        st.set("login_check", json.dumps({"ok": None, "at": time.time(), "error": msg[:200]}))
         return False
     st.set("login_check", json.dumps({"ok": ok, "at": time.time(), "url": url[:120], "title": title,
                                       "seen": " ".join(text.split())[:160]}))
@@ -437,6 +440,8 @@ def normal_browser_login(cfg: BotConfig, st: State, sb: tuple[str, str], target:
             proc.wait(timeout=10)
         except subprocess.TimeoutExpired:
             proc.kill()
+    time.sleep(3)  # cookies are written when the window closes
+    browser_agent.close_profile_browsers(profile)  # Edge often keeps running in the background
     st.set("login_window", "")
 
 

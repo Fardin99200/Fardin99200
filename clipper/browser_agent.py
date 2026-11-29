@@ -87,6 +87,28 @@ def install_chromium() -> None:
     subprocess.run(cmd + ["install", "chromium"], env=get_driver_env(), check=True)
 
 
+def close_profile_browsers(profile_dir: str) -> int:
+    """Close Edge/Chrome windows still running on the bot's own profile (e.g. the login window that
+    kept running in the background). Only processes started with this exact --user-data-dir are touched;
+    your normal browser is never closed. Windows only. Returns how many were stopped."""
+    if os.name != "nt":
+        return 0
+    import subprocess
+    target = str(Path(profile_dir).resolve()).lower().replace("'", "''")
+    ps = ("$n=0; Get-CimInstance Win32_Process -Filter \"Name='msedge.exe' or Name='chrome.exe'\" | "
+          f"Where-Object {{ $_.CommandLine -and $_.CommandLine.ToLower().Contains('{target}') }} | "
+          "ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue; $n++ }; $n")
+    try:
+        out = subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command", ps], capture_output=True,
+                             text=True, timeout=30, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        n = int((out.stdout or "0").strip().splitlines()[-1] or 0)
+    except Exception:
+        return 0
+    if n:
+        time.sleep(2)  # let the profile lock go away
+    return n
+
+
 def profile_path(base: str) -> str:
     """Each browser keeps its own profile folder (profiles are not shared between browsers)."""
     sb = system_browser()
@@ -104,6 +126,8 @@ class Browser:
     def __enter__(self) -> "Browser":
         from playwright.sync_api import sync_playwright
 
+        # a leftover window on this profile (login window in the background) would lock it
+        close_profile_browsers(self.profile_dir)
         self._pw = sync_playwright().start()
         proxy = os.getenv("RARECASH_PROXY")  # set while Rare Cash's built-in VPN is ON
         launch = lambda: self._pw.chromium.launch_persistent_context(
@@ -114,13 +138,22 @@ class Browser:
             ignore_default_args=["--disable-extensions"] if self.allow_extensions else None,
         )
         try:
-            self.ctx = launch()
-        except Exception as e:
-            if system_browser() or "Executable doesn't exist" not in str(e):
-                raise
-            install_chromium()  # no Edge/Chrome on this PC: fetch Chromium once, then retry
-            self.ctx = launch()
-        self.page = self.ctx.pages[0] if self.ctx.pages else self.ctx.new_page()
+            try:
+                self.ctx = launch()
+            except Exception as e:
+                if system_browser() or "Executable doesn't exist" not in str(e):
+                    raise
+                install_chromium()  # no Edge/Chrome on this PC: fetch Chromium once, then retry
+                self.ctx = launch()
+            self.page = self.ctx.pages[0] if self.ctx.pages else self.ctx.new_page()
+        except BaseException:
+            # __exit__ never runs when __enter__ fails: stop Playwright here, otherwise every later
+            # browser in this thread fails with "Sync API inside the asyncio loop"
+            try:
+                self._pw.stop()
+            except Exception:
+                pass
+            raise
         return self
 
     def __exit__(self, *exc) -> None:
