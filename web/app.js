@@ -689,14 +689,16 @@ async function renderSettings() {
               <button type="button" class="small" onclick="vyroCheck()">⟳ Check karo</button>
             </div>
             <div class="row">
-              <button type="button" class="primary" onclick="vyroLogin('bot')">🔑 Vyro Login</button>
-              <button type="button" onclick="vyroLogin('normal')" title="Google sign-in block ho to">🌐 Normal browser se</button>
-              <button type="button" onclick="vyroLoginDone()" title="Normal browser wala login ho gaya">✓ Login ho gaya</button>
+              <button type="button" class="primary" onclick="vyroLogin('${s.system_browser === "bundled" ? "bot" : "normal"}')">🔑 Vyro Login</button>
+              <button type="button" onclick="vyroLoginDone()" title="Login karke yahan dabao">✓ Login ho gaya</button>
+              <button type="button" class="small" onclick="vyroLogin('bot')" title="Email code / link wala login">Bot browser se</button>
             </div>
             <div class="hint">
-              <b>Kaise:</b> "Vyro Login" dabao → browser khulega (${s.system_browser === "bundled" ? "bot ka browser" : s.system_browser === "msedge" ? "Microsoft Edge" : "Chrome"}) → app.vyro.com pe email daalo →
-              email mein aaya <b>code</b> wahin daalo, ya email ka <b>login link</b> copy karke neeche paste karo → login hone ke baad <b>window band karo</b>.
-              Google se login block ho to "Normal browser se" try karo. Login ke baad Vyro mein apne YouTube/Instagram accounts bhi connect kar dena.
+              <b>Kaise:</b> "Vyro Login" dabao → ${s.system_browser === "msedge" ? "Microsoft Edge" : s.system_browser === "chrome" ? "Chrome" : "browser"} ki nayi window khulegi →
+              app.vyro.com pe <b>Google se</b> ya <b>email</b> se login karo → login ho jaye to <b>window band karo</b> (ya "✓ Login ho gaya" dabao).
+              Rare Cash phir khud check karta hai, upar "✓ logged in" aana chahiye.
+              Email se login kiya aur email mein <b>link</b> aaya, to wo link copy karke neeche paste karo.
+              Login ke baad Vyro mein apne YouTube/Instagram/TikTok accounts bhi connect kar dena.
             </div>
             <div class="row" style="flex-wrap:nowrap">
               <input type="url" id="loginLink" placeholder="Email wala login link yahan paste karo (optional)">

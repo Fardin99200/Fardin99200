@@ -273,6 +273,9 @@ def warnings(c: BotConfig, st: State) -> list[dict]:
                         "Vyro aur posting ruki hai. VPN app connect karo.", "settings")
     if not c.pages:
         add("warning", "Abhi koi page nahi hai. Pages mein jaake pehla page add karo.", "pages")
+    if st.get("login_window") == "normal":
+        add("warning", "Vyro login window khuli hai. Login karke window band karo, ya Settings → '✓ Login ho gaya' dabao.",
+            "settings")
     lc = json.loads(st.get("login_check", "{}") or "{}")
     if lc.get("ok") is False:
         add("critical", "Vyro login nahi hua (check fail). Settings → Vyro Login dobara karo.", "settings")

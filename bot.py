@@ -399,6 +399,41 @@ def verify_login(cfg: BotConfig, st: State | None = None) -> bool:
     return ok
 
 
+def _google_refused(page) -> bool:
+    """True on Google's 'Couldn't sign you in / This browser or app may not be secure' page."""
+    try:
+        if "accounts.google.com" not in page.url:
+            return False
+        text = page.inner_text("body", timeout=1000).lower()
+        return "couldn" in text and ("not be secure" in text or "sign you in" in text)
+    except Exception:
+        return False
+
+
+def normal_browser_login(cfg: BotConfig, st: State, sb: tuple[str, str], target: str) -> None:
+    """A plain (not automated) Edge/Chrome window on the bot's profile: Google sign-in works here.
+    Finishes when the window is closed or 'Login ho gaya' is pressed in the dashboard."""
+    profile = str(Path(browser_agent.profile_path(cfg.vyro.profile_dir)).resolve())
+    st.set("login_done", "0")
+    st.set("login_window", "normal")
+    args = [sb[1], f"--user-data-dir={profile}", "--no-first-run", "--no-default-browser-check", "--new-window"]
+    if os.getenv("RARECASH_PROXY"):  # log in from the same (VPN) country the bot will use
+        args.append(f"--proxy-server={os.environ['RARECASH_PROXY']}")
+    proc = subprocess.Popen(args + [target])
+    started = time.time()
+    while proc.poll() is None and st.get("login_done") != "1" and time.time() - started < 30 * 60:
+        time.sleep(2)
+        st.set("heartbeat", time.time())
+    if proc.poll() is None:  # button pressed (or 30 min passed): give the browser time to save, then close
+        time.sleep(5)
+        proc.terminate()
+        try:
+            proc.wait(timeout=10)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+    st.set("login_window", "")
+
+
 def login(cfg: BotConfig, st: State | None = None, mode: str = "bot", link: str = "") -> bool:
     """Open a browser window on Vyro so you can log in. Closing the window saves the login.
 
@@ -414,26 +449,26 @@ def login(cfg: BotConfig, st: State | None = None, mode: str = "bot", link: str 
     target = link or cfg.vyro.start_url
     sb = browser_agent.system_browser()
     if mode == "normal" and sb:
-        profile = str(Path(browser_agent.profile_path(cfg.vyro.profile_dir)).resolve())
-        st.set("login_done", "0")
-        args = [sb[1], f"--user-data-dir={profile}", "--no-first-run", "--no-default-browser-check", "--new-window"]
-        if os.getenv("RARECASH_PROXY"):  # log in from the same (VPN) country the bot will use
-            args.append(f"--proxy-server={os.environ['RARECASH_PROXY']}")
-        proc = subprocess.Popen(args + [target])
-        while proc.poll() is None and st.get("login_done") != "1":
-            time.sleep(2)
-            st.set("heartbeat", time.time())
-        if proc.poll() is None:  # "Login ho gaya" pressed in the dashboard: let the browser save, then close
-            time.sleep(5)
-            proc.terminate()
+        normal_browser_login(cfg, st, sb, target)
     else:
+        google_blocked = False
         try:
             with Browser(cfg.vyro.profile_dir, cfg.vyro.allowed_domains, headless=False) as b:
                 b.page.goto(target)
-                b.ctx.wait_for_event("close", timeout=0)
+                # wait for the window to close; if Google refuses this (automated) browser, switch over
+                while b.ctx.pages:
+                    if any(_google_refused(pg) for pg in list(b.ctx.pages)):
+                        google_blocked = True
+                        break
+                    st.set("heartbeat", time.time())
+                    b.ctx.pages[0].wait_for_timeout(1500)
         except Exception as e:
-            if "closed" not in str(e).lower():
+            if "closed" not in str(e).lower() and "target" not in str(e).lower():
                 raise
+        if google_blocked and sb:
+            log.info("Google ne bot browser mein login roka: normal browser khol raha hoon")
+            status(st, "Google ne bot browser roka: normal browser mein login karo")
+            normal_browser_login(cfg, st, sb, target)
     status(st, "Vyro login check ho raha hai...")
     ok = verify_login(cfg, st)
     status(st, "Vyro login ho gaya" if ok else "Vyro login nahi hua: dobara try karo")
