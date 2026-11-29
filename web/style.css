@@ -362,3 +362,4 @@ video.player { width: 100%; max-height: 75vh; border-radius: 14px; background: #
 .card.banner b { display: block; margin-bottom: 4px; }
 .card.banner.good { border-left-color: var(--good); }
 .card.banner.critical { border-left-color: var(--critical); }
+.alert.info { border-left-color: var(--info, #2a78d6); }

@@ -7,6 +7,7 @@ import anthropic
 from pydantic import BaseModel
 
 from .botconfig import BotConfig
+from . import free
 from .browser_agent import Browser, run_task
 
 CAMPAIGN_LIST_SCHEMA = {
@@ -86,6 +87,8 @@ def _check(out: dict) -> dict:
 
 
 def scan_campaigns(b: Browser, cfg: BotConfig) -> list[dict]:
+    if not free.ai_on():
+        return quick_scan(b, cfg)
     goal = f"""Find the campaigns marketplace (often called Campaigns, Explore, Discover or Browse) and list \
 the campaigns that are currently active and open to clippers. Scroll to see more. Include campaigns I \
 have already joined too (mark joined=true). Collect up to 30 campaigns. Do not join anything.
@@ -127,7 +130,8 @@ CARDS_JS = r"""
 """
 
 DIALOG_JS = r"""
-() => { const d = document.querySelector('[role=dialog], dialog[open], [aria-modal=true]');
+() => { const vis = e => e && e.getClientRects().length > 0 && getComputedStyle(e).visibility !== 'hidden';
+        const d = [...document.querySelectorAll('[role=dialog], dialog[open], [aria-modal=true]')].filter(vis).pop();
         return d ? (d.innerText || '').slice(0, 3000) : ''; }
 """
 
@@ -230,6 +234,8 @@ def quick_scan(b: Browser, cfg: BotConfig, open_cards: bool = True) -> list[dict
 
 
 def campaign_details(b: Browser, cfg: BotConfig, url: str) -> dict:
+    if not free.ai_on():
+        return free.campaign_details(b, cfg, url)
     goal = """On this campaign page:
 1. If I have not joined the campaign yet, join it (click Join / Accept / Participate and accept the \
 campaign terms if asked). Do not fill in any personal or payment details.
@@ -244,6 +250,8 @@ source content to clip from. Do not download anything; just report links."""
 
 def submit_post(b: Browser, cfg: BotConfig, campaign_url: str, post_url: str, platform: str,
                 handles: list[str]) -> tuple[bool, str]:
+    if not free.ai_on():
+        return free.submit_post(b, cfg, campaign_url, post_url, platform, handles)
     goal = f"""Submit my posted clip to this campaign.
 Platform: {platform}
 Post URL: {post_url}
@@ -258,6 +266,8 @@ success=false and explain."""
 
 
 def read_earnings(b: Browser, cfg: BotConfig) -> dict:
+    if not free.ai_on():
+        return free.read_earnings(b, cfg)
     goal = """Read my earnings. This is READ-ONLY: never click withdraw, cash out, payout request, claim, or
 anything that moves money or changes settings.
 1. Find the earnings / wallet / balance / dashboard page and read the available balance, pending amount and
@@ -286,6 +296,8 @@ def route_campaigns(campaigns: list[dict], cfg: BotConfig, model: str = "claude-
     """Decide which of our niche pages (if any) each campaign belongs to."""
     if not campaigns:
         return []
+    if not free.ai_on():
+        return free.route_campaigns(campaigns, cfg)
     pages = "\n".join(f"- {p.name}: {p.niche}" for p in cfg.pages)
     items = "\n".join(
         f"- url={c['url']} | title={c.get('title')} | pay={c.get('pay_rate', '')} | "

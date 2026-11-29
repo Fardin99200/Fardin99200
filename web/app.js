@@ -160,7 +160,7 @@ function ticks(value, total, n = 44) {
   return `<div class="ticks" role="img" aria-label="${value} of ${total}">${Array.from({ length: n }, (_, i) => `<i class="${i < on ? "on" : ""}"></i>`).join("")}</div>`;
 }
 function renderDashboard(o) {
-  const warn = o.warnings.map((w) => `<div class="alert ${w.level}"><b>${w.level === "critical" ? "✕ Zaroori" : "! Dhyan do"}</b><span>${esc(w.text)}</span>${w.tab ? `<a href="#${w.tab}">Fix karo →</a>` : ""}</div>`).join("");
+  const warn = o.warnings.map((w) => `<div class="alert ${w.level}"><b>${w.level === "critical" ? "✕ Zaroori" : w.level === "info" ? "ℹ Free mode" : "! Dhyan do"}</b><span>${esc(w.text)}</span>${w.tab ? `<a href="#${w.tab}">Fix karo →</a>` : ""}</div>`).join("");
   const daily = o.daily || [];
   const last14 = daily.slice(-14);
   const views7 = daily.slice(-7).reduce((a, d) => a + d.views, 0);
@@ -854,8 +854,9 @@ async function renderSettings() {
       </div>
       <div class="grid two">
         <div class="card">
-          <h2>Claude AI</h2>
-          <label class="field"><span>API key ${s.api_key_set ? "(set hai)" : ""}</span><input type="password" name="api_key" autocomplete="off" placeholder="${s.api_key_set ? "••••••••  (badalna ho to hi daalo)" : "sk-ant-..."}"><div class="hint">platform.claude.com se. Sirf tumhare PC ki .env file mein save hoti hai.</div></label>
+          <h2>Claude AI <small class="muted">(optional)</small></h2>
+          <div class="row" style="margin-bottom:8px">${s.api_key_set ? chip("good", "✓", "AI mode: Claude clips chunta hai") : chip("info", "●", "Free mode: bina key ke sab chal raha hai")}</div>
+          <label class="field"><span>API key ${s.api_key_set ? "(set hai)" : ""}</span><input type="password" name="api_key" autocomplete="off" placeholder="${s.api_key_set ? "••••••••  (badalna ho to hi daalo)" : "sk-ant-..."}"><div class="hint">Zaroori nahi. Bina key ke Free mode mein clips transcript se chune jaate hain aur Vyro pages seedha padhe jaate hain. Key (platform.claude.com, paid) daaloge to clips aur campaign samajhna zyada smart hoga. Sirf tumhare PC ki .env file mein save hoti hai.</div></label>
           ${s.client_secret_found ? chip("good", "✓", "client_secret.json mili") : chip("warning", "!", "client_secret.json nahi mili (YouTube ke liye zaroori)")}
         </div>
         <div class="card">

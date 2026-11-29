@@ -277,7 +277,7 @@ def warnings(c: BotConfig, st: State) -> list[dict]:
     w = []
     add = lambda level, text, tab=None: w.append({"level": level, "text": text, "tab": tab})
     if not os.getenv("ANTHROPIC_API_KEY"):
-        add("critical", "Claude API key nahi hai. Settings mein daalo.", "settings")
+        add("info", "Free mode chal raha hai (Claude API key nahi hai). Sab kaam chalega; key daaloge to clips aur smart chunega.", "settings")
     if not shutil.which("ffmpeg"):
         add("critical", "FFmpeg install nahi hai (PowerShell: winget install ffmpeg)", None)
     t = vpn.tunnel.status()
@@ -1211,8 +1211,22 @@ def selftest() -> int:
         engine_stop.set()
         return "dashboard + API respond"
 
+    def free_clips():
+        from clipper import free
+        from clipper.config import Campaign
+        segs, t = [], 0.0
+        for i, txt in enumerate(["Welcome to the show.", "Nobody believed me.", "Wait, you were broke at 25?",
+                                 "I made my first million in two years!", "The secret is simple."] * 8):
+            segs.append({"start": t, "end": t + 4, "text": txt, "words": []})
+            t += 4
+        camp = Campaign()
+        camp.clips_per_video = 2
+        ideas = free.pick_clips(segs, "test", camp)
+        assert len(ideas) == 2 and all(camp.min_seconds <= i.end - i.start <= camp.max_seconds for i in ideas), ideas
+        return "clips picked without an API key"
+
     print("Rare Cash self-test")
-    for name, fn in [("ffmpeg", ffmpeg), ("video render", render), ("whisper", whisper), ("opencv face", opencv),
+    for name, fn in [("free mode clips", free_clips), ("ffmpeg", ffmpeg), ("video render", render), ("whisper", whisper), ("opencv face", opencv),
                      ("browser", browser), ("youtube api", youtube_api), ("vpn engine", vpn_engine), ("modules", modules), ("dashboard", web_ui)]:
         check(name, fn)
     print("ALL OK" if all(results) else "SOME CHECKS FAILED")

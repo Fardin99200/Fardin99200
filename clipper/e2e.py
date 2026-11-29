@@ -25,6 +25,8 @@ PAGES = {
     "/login": '<html><body><h1>Log in to Vyro</h1><input type="email" placeholder="Enter your email">'
               '<button>Continue with email</button></body></html>',
     "/campaigns": '<!doctype html><html><body><nav><a href="/campaigns">Campaigns</a> <a href="/earnings">Earnings</a></nav><h1>Campaigns</h1><div class="grid" style="display:grid;grid-template-columns:1fr 1fr"><div class="c" data-id="kick-adin"><img src="x.png"><div><span>Kick Streaming</span></div><div><p>Clip Adin Ross best moments</p></div><div><b>$1,000</b> <span>PER 1M VIEWS</span></div><small>2d ago</small></div><div class="c" data-id="mrbeast"><div><span>MrBeast</span></div><div><p>Beast Games highlight clips</p></div><div><b>$2.5k</b> <span>PER 1M VIEWS</span></div><small>Locked for new posts</small></div><div class="c" data-id="pod"><div><span>Flagrant Podcast</span></div><div><p>Funniest podcast moments</p></div><div><b>$800</b> <span>PER 1M VIEWS</span></div></div></div><div id="dlg" role="dialog" style="display:none"></div><script>document.querySelectorAll(\'.c\').forEach(c => c.onclick = () => {  history.pushState({}, \'\', \'/campaigns?c=\' + c.dataset.id);  const d = document.getElementById(\'dlg\'); d.style.display=\'block\';  d.innerText = \'Details\\n1.0 CPM\\nLanguage\\nEnglish\\n\' + (c.dataset.id===\'pod\' ? \'Not available in your region\' : \'\');});document.addEventListener(\'keydown\', e => { if (e.key===\'Escape\') { document.getElementById(\'dlg\').style.display=\'none\'; history.pushState({}, \'\', \'/campaigns\'); }});</script></body></html>',
+    "/camp": '<!doctype html><html><body><main><h1>Kick Streaming</h1><p>Clip Adin Ross best moments. Clips must be 15-60 seconds. Post on TikTok, YouTube Shorts and Instagram Reels.</p><p>Caption must include #kick @adinross</p><div id="t"><button onclick="document.getElementById(\'joinbox\').style.display=\'block\'" id="join">Join campaign</button></div><div id="joinbox" role="dialog" style="display:none"><p>Accept terms?</p><button onclick="joined()">I agree</button></div><div id="tabs"><button onclick="document.getElementById(\'assets\').style.display=\'block\'">Assets</button></div><div id="assets" style="display:none"><a href="https://drive.google.com/drive/folders/abc">Source folder</a> <a href="https://www.youtube.com/watch?v=xyz">VOD</a> <a href="/withdraw">Withdraw</a></div><div id="sub" style="display:none"><button onclick="document.getElementById(\'form\').style.display=\'block\'">Submit post</button></div><div id="form" style="display:none"><input type="url" placeholder="Paste your post link" id="u"><select><option>YouTube</option><option>TikTok</option></select><button onclick="done()">Submit</button></div><ul id="list"></ul></main><script>function joined(){document.getElementById(\'joinbox\').style.display=\'none\';document.getElementById(\'t\').innerHTML=\'<span>Joined</span>\';document.getElementById(\'sub\').style.display=\'block\';localStorage.j=1}if(localStorage.j){joined()}function done(){const li=document.createElement(\'li\');li.innerText=document.getElementById(\'u\').value+\' - under review\';document.getElementById(\'list\').appendChild(li);document.getElementById(\'form\').style.display=\'none\'}</script></body></html>',
+    "/earnings": '<!doctype html><html><body><h1>Earnings</h1><div>Available balance</div><div>$12.50</div><div>Pending</div><div>$4.20</div><div>Total earned</div><div>$30.00</div><table><tr><td>Kick Streaming</td><td><a href="https://www.youtube.com/shorts/abc123">post</a></td><td>12.5K views</td><td>$1.25</td><td>Approved</td></tr><tr><td>MrBeast</td><td><a href="https://www.tiktok.com/@me/video/999">post</a></td><td>800 views</td><td>$0.10</td><td>Pending</td></tr></table><button>Withdraw</button></body></html>',
     "/dash": '<html><head><title>Vyro</title></head><body><h1>Campaigns</h1><a href="/c/1">Podcast</a></body></html>',
 }
 
@@ -286,7 +288,28 @@ def run(open_app_window) -> int:
         assert by["MrBeast"]["locked"] and not by["Flagrant Podcast"]["region_ok"], by
         return f"{len(items)} campaigns read from the page without Claude"
 
+    def free_mode_vyro_tasks():
+        from clipper import vyro
+        saved = os.environ.pop("ANTHROPIC_API_KEY", None)
+        try:
+            cfg.vyro.start_url = f"{base}/campaigns"
+            with bot.browser(cfg) as b:
+                d = vyro.campaign_details(b, cfg, f"{base}/camp")
+                assert d["joined"] and d["min_seconds"] == 15 and d["max_seconds"] == 60, d
+                assert "https://drive.google.com/drive/folders/abc" in d["material_links"], d
+                assert "#kick" in d["required_caption"], d
+                ok, note = vyro.submit_post(b, cfg, f"{base}/camp", "https://www.youtube.com/shorts/e2e1", "youtube", [])
+                assert ok and note == "submitted (free mode)", note
+                e = vyro.read_earnings(b, cfg)
+                assert e["balance_usd"] == 12.5 and len(e["submissions"]) == 2, e
+                assert e["submissions"][0]["views"] == 12500, e
+        finally:
+            if saved is not None:
+                os.environ["ANTHROPIC_API_KEY"] = saved
+        return "join + rules + materials, submit link, earnings: all without an API key"
+
     tests = [("Vyro campaigns scan without AI", campaigns_scan_without_ai),
+             ("free mode: join, submit, earnings", free_mode_vyro_tasks),
              ("login check: logged out", verify_detects_logged_out),
              ("login check: logged in", verify_detects_logged_in),
              ("leftover Edge on bot profile", leftover_edge_does_not_block),

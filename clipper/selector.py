@@ -41,6 +41,10 @@ def format_transcript(segments: list[dict]) -> str:
 
 
 def pick_clips(segments: list[dict], video_title: str, campaign: Campaign) -> list[ClipIdea]:
+    from . import free
+    if not free.ai_on():
+        print("  Free mode (no API key): picking clips from the transcript")
+        return free.pick_clips(segments, video_title, campaign)
     client = anthropic.Anthropic()
 
     user = f"""Video title: {video_title or "(unknown)"}

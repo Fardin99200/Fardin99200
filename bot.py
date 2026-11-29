@@ -121,9 +121,8 @@ def scan(cfg: BotConfig, st: State) -> None:
     scan_status(st, True, "Scan chal raha hai...", None, "")
     try:
         with browser(cfg) as b:
-            if has_claude():
-                for row in pending:
-                    read_campaign(b, cfg, st, row["url"], row["title"] or "", json.loads(row["data"]), row["page"], active)
+            for row in pending:
+                read_campaign(b, cfg, st, row["url"], row["title"] or "", json.loads(row["data"]), row["page"], active)
 
             found, how = list_marketplace(b, cfg, active)
             log.info(f"  {len(found)} campaigns on Vyro ({how})")
@@ -143,11 +142,11 @@ def scan(cfg: BotConfig, st: State) -> None:
                 else:
                     msg = f"Vyro page pe koi campaign card nahi mila ({where})."
                     if not has_claude():
-                        msg += " Claude API key daal do to AI se dhundhega."
+                        msg += " (Free mode: Vyro ka page layout pehchana nahi gaya. Screenshot bhejo.)"
                 scan_status(st, False, msg, 0, how)
 
-            if not active.pages or not has_claude():
-                return  # marketplace list only; joining needs pages + Claude
+            if not active.pages:
+                return  # marketplace list only; joining needs a page to post on
             new = [c for c in found if c.get("url") and not st.campaign_known(c["url"])
                    and c.get("region_ok", True) and not c.get("locked")]
             if not new:
