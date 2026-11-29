@@ -68,18 +68,20 @@ Dhyan rakho:
 
 ---
 
-## 1. Install (Windows): RareCash.exe
+## 1. Install (Windows): RareCash-Setup.exe
 
-1. GitHub pe login karke latest build kholo: repo → **Actions** → "Build RareCash.exe (Windows)" → sabse upar wala run →
-   neeche **Artifacts → RareCash-windows** download karo (~675 MB). Download ke liye GitHub mein login hona chahiye.
-2. ZIP extract karo (andar ek aur zip ho to wo bhi), folder ko `C:\RareCash` jaisi jagah rakho.
-3. **`RareCash.exe` double-click.** Windows "protected your PC" bole to **More info → Run anyway**.
-   Kaali window khuli rakho, wo band = Rare Cash band.
+1. GitHub pe login karke: repo → **Actions** → "Build RareCash.exe (Windows)" → sabse upar wala ✅ run →
+   neeche **Artifacts → RareCash-Setup** download karo. GitHub isko zip mein deta hai: zip kholo, andar `RareCash-Setup.exe` hai.
+2. **`RareCash-Setup.exe` double-click** → Next → Install → Finish. Admin password nahi chahiye.
+   Windows "protected your PC" bole to **More info → Run anyway** (installer pe signature nahi hai isliye).
+3. Desktop pe **Rare Cash** icon se kholo. Browser mein dashboard khulega. Kaali window khuli rakho.
 
-Python, FFmpeg, browser, VPN engine sab exe ke andar hain. Tumhara data (bot.db, bot.yaml, .env, output, vpn, music) isi folder mein banta hai.
-Naya version: naya ZIP extract karke purane folder ki ye files/folders copy kar lo: `bot.db`, `bot.yaml`, `.env`, `tokens`, `vpn`, `browser_profile*`, `output`, `music`.
+- Install jagah: `%LOCALAPPDATA%\RareCash` (Start menu → "Rare Cash folder"). Tumhara data (bot.db, settings, clips) yahin rehta hai.
+- **Update:** naya `RareCash-Setup.exe` chala do. Tumhari settings, login aur clips bachi rehti hain.
+- Bot tumhara **Microsoft Edge** (ya Chrome) use karta hai. Dono na hon to pehli baar Chromium khud download hota hai.
+- Antivirus ne file hata di ho to: Windows Security → Virus & threat protection → Protection history → Rare Cash → **Allow**.
 
-<details><summary>Exe ke bina (Python se)</summary>
+<details><summary>Installer ke bina (Python se)</summary>
 
 Python 3.10+ install karo ("Add to PATH" tick), phir folder mein `RareCash_Setup.bat` double-click, uske baad `start_rarecash.bat`.
 </details>

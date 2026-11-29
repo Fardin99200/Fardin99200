@@ -1063,14 +1063,15 @@ def selftest() -> int:
 
     def browser():
         from playwright.sync_api import sync_playwright
+        sb = browser_agent.system_browser()
         with sync_playwright() as p:
-            b = p.chromium.launch(headless=True)
+            b = p.chromium.launch(headless=True, executable_path=sb[1] if sb else None)
             pg = b.new_page()
             pg.set_content("<title>ok</title>")
             t = pg.title()
             b.close()
         assert t == "ok"
-        return "chromium launches"
+        return f"{sb[0] if sb else 'chromium'} launches"
 
     def youtube_api():
         from googleapiclient.discovery import build

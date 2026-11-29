@@ -78,6 +78,15 @@ def system_browser() -> tuple[str, str] | None:
     return None
 
 
+def install_chromium() -> None:
+    """Last resort when neither Edge nor Chrome is installed: download Playwright's Chromium once."""
+    import subprocess
+    from playwright._impl._driver import compute_driver_executable, get_driver_env
+    driver = compute_driver_executable()
+    cmd = list(driver) if isinstance(driver, (tuple, list)) else [str(driver)]
+    subprocess.run(cmd + ["install", "chromium"], env=get_driver_env(), check=True)
+
+
 def profile_path(base: str) -> str:
     """Each browser keeps its own profile folder (profiles are not shared between browsers)."""
     sb = system_browser()
@@ -95,11 +104,18 @@ class Browser:
 
         self._pw = sync_playwright().start()
         proxy = os.getenv("RARECASH_PROXY")  # set while Rare Cash's built-in VPN is ON
-        self.ctx = self._pw.chromium.launch_persistent_context(
+        launch = lambda: self._pw.chromium.launch_persistent_context(
             self.profile_dir, headless=self.headless, viewport={"width": 1366, "height": 900},
             executable_path=(system_browser() or (None, None))[1],  # installed Edge/Chrome if present
             proxy={"server": proxy, "bypass": "localhost,127.0.0.1"} if proxy else None,
         )
+        try:
+            self.ctx = launch()
+        except Exception as e:
+            if system_browser() or "Executable doesn't exist" not in str(e):
+                raise
+            install_chromium()  # no Edge/Chrome on this PC: fetch Chromium once, then retry
+            self.ctx = launch()
         self.page = self.ctx.pages[0] if self.ctx.pages else self.ctx.new_page()
         return self
 

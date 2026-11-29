@@ -25,11 +25,6 @@ jobs:
           python -m pip install --upgrade pip
           pip install -r requirements.txt pyinstaller
 
-      - name: Bundle Chromium for the Vyro bot
-        env:
-          PLAYWRIGHT_BROWSERS_PATH: "0"
-        run: python -m playwright install chromium
-
       - name: Download FFmpeg (video editing)
         shell: pwsh
         run: |
@@ -54,8 +49,6 @@ jobs:
           Get-ChildItem bundle/vpn_bin
 
       - name: Build RareCash.exe
-        env:
-          PLAYWRIGHT_BROWSERS_PATH: "0"
         run: >
           pyinstaller rarecash.py --name RareCash --onedir --console --noconfirm
           --add-data "web;web" --add-data "bot.example.yaml;." --add-data ".env.example;."
@@ -68,25 +61,30 @@ jobs:
       - name: Self-test the exe
         run: dist\RareCash\RareCash.exe --selftest
 
-      - name: Add start guide
+      - name: Build installer (RareCash-Setup.exe)
         shell: pwsh
         run: |
-          @"
-          RARE CASH
-          =========
-          1. Is folder ko kahin bhi rakho (jaise C:\RareCash). Folder ke andar hi rehne do.
-          2. RareCash.exe double-click karo. Browser mein dashboard khulega: http://localhost:8000
-          3. Kaali window band karoge to Rare Cash band ho jayega.
-          Windows "protected your PC" bole to: More info -> Run anyway.
-          Tumhara data (bot.db, bot.yaml, .env, output, vpn) isi folder mein banega.
-          "@ | Out-File -Encoding utf8 dist/RareCash/START-HERE.txt
+          $ErrorActionPreference = "Stop"
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) { choco install innosetup -y --no-progress | Out-Null }
+          $env:RARECASH_VERSION = "1.0.${{ github.run_number }}"
+          & $iscc installer\rarecash.iss
+          if ($LASTEXITCODE -ne 0) { throw "ISCC failed" }
+          Get-ChildItem dist_installer
 
-      - name: Zip
+      - name: Test the installer (silent install, then self-test the installed app)
         shell: pwsh
-        run: Compress-Archive -Path dist/RareCash -DestinationPath RareCash-windows.zip
+        run: |
+          $ErrorActionPreference = "Stop"
+          Start-Process dist_installer\RareCash-Setup.exe -ArgumentList "/VERYSILENT","/SUPPRESSMSGBOXES","/NORESTART" -Wait
+          $exe = "$env:LOCALAPPDATA\RareCash\RareCash.exe"
+          if (-not (Test-Path $exe)) { throw "not installed at $exe" }
+          & $exe --selftest
+          if ($LASTEXITCODE -ne 0) { throw "installed self-test failed" }
 
       - uses: actions/upload-artifact@v4
         with:
-          name: RareCash-windows
-          path: RareCash-windows.zip
+          name: RareCash-Setup
+          path: dist_installer/RareCash-Setup.exe
+          compression-level: 0
           retention-days: 30
