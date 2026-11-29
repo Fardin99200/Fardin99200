@@ -29,7 +29,7 @@ class NetworkSettings(Strict):
     # VPN guard: Vyro, posting and submitting only run while the internet appears to come
     # from one of these countries (your own VPN app must be connected).
     vpn_required: bool = False
-    allowed_countries: list[str] = ["US", "GB", "CA", "AU"]
+    allowed_countries: list[str] = ["US", "GB", "CA", "AU", "NZ", "IE"]  # English-speaking
 
 
 class TelegramSettings(Strict):

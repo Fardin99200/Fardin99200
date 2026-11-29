@@ -935,7 +935,7 @@ async function renderSettings() {
         <fieldset style="margin-top:16px"><legend>VPN guard</legend>
           <label class="check"><input type="checkbox" name="vpn_required" ${s.network.vpn_required ? "checked" : ""}> Sirf in countries se kaam karo (warna Vyro/posting roko)</label>
           <div class="form-grid">
-            <label class="field"><span>Allowed countries</span><input type="text" name="allowed_countries" value="${esc(s.network.allowed_countries.join(", "))}" placeholder="US, GB, CA, AU"><div class="hint">US = United States, GB = UK, CA = Canada, AU = Australia</div></label>
+            <label class="field"><span>Allowed countries</span><input type="text" name="allowed_countries" value="${esc(s.network.allowed_countries.join(", "))}" placeholder="US, GB, CA, AU, NZ, IE"><div class="hint">US = United States, GB = UK, CA = Canada, AU = Australia, NZ = New Zealand, IE = Ireland</div></label>
             <div class="field"><span class="muted" style="display:block;font-size:12.5px;font-weight:600;margin-bottom:5px">Abhi ka internet <span id="vpnNow">${vpnChip(STATE.overview && STATE.overview.vpn, s.network.vpn_required)}</span></span><button type="button" onclick="checkVpn()">⟳ Check karo</button></div>
           </div>
         </fieldset>
